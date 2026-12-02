@@ -1,15 +1,42 @@
 "use client";
 
+import { useEffect } from 'react';
 import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { getLocalizedProduct } from '@/data/products';
+import { getCartStockSnapshot } from '@/app/actions/orders';
 import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
 import styles from './page.module.css';
 
 export default function CartPage() {
-  const { cart, removeFromCart, updateQuantity, totalPrice } = useCart();
+  const { cart, removeFromCart, updateQuantity, syncCartProducts, totalPrice } = useCart();
   const { t, locale } = useLanguage();
+
+  const cartProductIdsKey = cart.map((item) => item.product.id).sort((a, b) => a - b).join(',');
+
+  useEffect(() => {
+    if (!cartProductIdsKey) return;
+    let isMounted = true;
+    const ids = cartProductIdsKey.split(',').map(Number);
+
+    getCartStockSnapshot(ids)
+      .then((res) => {
+        if (isMounted && res.success && res.products.length > 0) {
+          syncCartProducts(res.products);
+        }
+      })
+      .catch((err) => console.error('Failed to sync cart stock:', err));
+
+    return () => {
+      isMounted = false;
+    };
+  }, [cartProductIdsKey, syncCartProducts]);
+
+  const hasStockIssue = cart.some((item) => {
+    const stock = item.product.stock_quantity;
+    return stock !== undefined && stock !== null && (stock <= 0 || item.quantity > stock);
+  });
 
   if (cart.length === 0) {
     return (
@@ -37,6 +64,19 @@ export default function CartPage() {
                 <div className={styles.itemDetails}>
                   <h3 className={styles.itemName}>{product.name}</h3>
                   <div className={styles.itemPrice}>{formatPrice(product.price, locale)}</div>
+                  {item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (
+                    item.product.stock_quantity <= 0 ? (
+                      <div style={{ color: '#c62828', fontSize: '0.85rem', fontWeight: 600, marginTop: '4px' }}>
+                        {locale === 'en' ? 'Out of stock — please remove this item' : 'نفد من المخزون — يرجى إزالة هذا المنتج'}
+                      </div>
+                    ) : item.quantity > item.product.stock_quantity ? (
+                      <div style={{ color: '#c62828', fontSize: '0.85rem', fontWeight: 600, marginTop: '4px' }}>
+                        {locale === 'en'
+                          ? `Only ${item.product.stock_quantity} left in stock — please reduce quantity`
+                          : `المتبقي في المخزون: ${item.product.stock_quantity} فقط — يرجى تقليل الكمية`}
+                      </div>
+                    ) : null
+                  )}
                 </div>
                 <div className={styles.itemTotal}>
                   {t('cart.itemTotal')} {formatPrice(product.price * item.quantity, locale)}
@@ -83,9 +123,27 @@ export default function CartPage() {
             <span>{locale === 'en' ? 'Total (excl. shipping)' : 'الإجمالي (بدون الشحن)'}</span>
             <span>{formatPrice(totalPrice, locale)}</span>
           </div>
-          <Link href="/checkout" className={`btn-primary ${styles.checkoutBtn}`}>
-            {t('cart.checkoutBtn')}
-          </Link>
+          {hasStockIssue ? (
+            <div style={{ fontSize: '0.85rem', color: '#c62828', backgroundColor: '#ffebee', padding: '10px', borderRadius: '6px', marginBottom: '10px', textAlign: 'center', fontWeight: 600 }}>
+              {locale === 'en'
+                ? 'Please adjust or remove out-of-stock items before checking out.'
+                : 'يرجى تعديل الكمية أو إزالة المنتجات غير المتوفرة قبل إتمام الشراء.'}
+            </div>
+          ) : null}
+          {hasStockIssue ? (
+            <button
+              type="button"
+              disabled
+              className={`btn-primary ${styles.checkoutBtn}`}
+              style={{ opacity: 0.5, cursor: 'not-allowed', width: '100%' }}
+            >
+              {t('cart.checkoutBtn')}
+            </button>
+          ) : (
+            <Link href="/checkout" className={`btn-primary ${styles.checkoutBtn}`}>
+              {t('cart.checkoutBtn')}
+            </Link>
+          )}
         </div>
       </div>
     </div>

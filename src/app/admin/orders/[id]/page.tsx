@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
 import StatusForm from './StatusForm';
 
+export const revalidate = 0;
+
 export default async function AdminOrderDetails({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   const orderId = resolvedParams.id;

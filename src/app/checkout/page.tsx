@@ -5,14 +5,14 @@ import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { governorates, governorateMap } from '@/data/governorates';
 import { getLocalizedProduct } from '@/data/products';
-import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
+import { getEgyptianPhoneErrorMessage, validateEgyptianPhone } from '@/utils/phone';
 import { sendTelegramOrder } from '@/app/actions/telegram';
 import { validateCoupon } from '@/app/actions/coupons';
 import { trackMetric } from '@/app/actions/track';
-import { checkRateLimit } from '@/app/actions/rateLimit';
+import { createOrder, getCartStockSnapshot } from '@/app/actions/orders';
 import { sendGAEvent } from '@next/third-parties/google';
 import { getShippingSettings, getPaymentSettings } from '@/app/actions/settings';
 import {
@@ -57,7 +57,7 @@ function CopyButton({ text, color, copyLabel, copiedLabel }: { text: string, col
 }
 
 export default function CheckoutPage() {
-  const { cart, totalPrice, clearCart } = useCart();
+  const { cart, totalPrice, clearCart, syncCartProducts } = useCart();
   const { t, locale, isRTL } = useLanguage();
   const router = useRouter();
   
@@ -84,7 +84,16 @@ export default function CheckoutPage() {
     walletReference: ''
   });
   const [paymentReceipt, setPaymentReceipt] = useState<File | null>(null);
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
   const hasTrackedRef = useRef(false);
+
+  const phoneValidation = validateEgyptianPhone(formData.phone);
+  const isNonEgyptianCode = phoneValidation.status === 'non_egyptian_code';
+  const showInlinePhoneAlert =
+    isNonEgyptianCode ||
+    phoneValidation.status === 'invalid_egyptian_format' ||
+    (phoneTouched && phoneValidation.status === 'incomplete');
 
   // Load dynamic shipping and payment settings from DB
   useEffect(() => {
@@ -130,6 +139,27 @@ export default function CheckoutPage() {
       isMounted = false;
     };
   }, []);
+
+  const cartProductIdsKey = cart.map(item => item.product.id).sort((a, b) => a - b).join(',');
+
+  // Sync live product stock & prices when checkout loads
+  useEffect(() => {
+    if (!cartProductIdsKey) return;
+    let isMounted = true;
+    const ids = cartProductIdsKey.split(',').map(Number);
+
+    getCartStockSnapshot(ids)
+      .then((res) => {
+        if (isMounted && res.success && res.products.length > 0) {
+          syncCartProducts(res.products);
+        }
+      })
+      .catch((err) => console.error('Failed to sync checkout stock:', err));
+
+    return () => {
+      isMounted = false;
+    };
+  }, [cartProductIdsKey, syncCartProducts]);
 
   // Redirect if cart is empty (but not if we just submitted the order)
   useEffect(() => {
@@ -244,12 +274,15 @@ export default function CheckoutPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    // Validate phone number
-    const digitsOnly = formData.phone.replace(/\D/g, '');
-    if (digitsOnly.length < 11) {
-      setErrorMsg(locale === 'en' ? 'Phone number must be at least 11 digits.' : 'رقم الهاتف يجب أن يتكون من 11 رقماً على الأقل.');
+    // Validate Egyptian phone number
+    if (phoneValidation.status !== 'valid' || !phoneValidation.normalizedLocal) {
+      setPhoneTouched(true);
+      setErrorMsg(getEgyptianPhoneErrorMessage(phoneValidation.status, locale));
+      phoneInputRef.current?.focus();
+      phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
+    const normalizedPhone = phoneValidation.normalizedLocal;
 
     // Validate electronic wallet payment
     if (formData.paymentMethod === 'wallet') {
@@ -284,68 +317,59 @@ export default function CheckoutPage() {
     setIsSubmitting(true);
     setErrorMsg('');
 
-    // Check IP Rate Limit against spam bots
-    const rateLimitResult = await checkRateLimit();
-    if (!rateLimitResult.success) {
-      setErrorMsg(rateLimitResult.message || (locale === 'en' ? 'An unexpected error occurred. Please try again later.' : 'حدث خطأ غير متوقع. يرجى المحاولة لاحقاً.'));
+    // 1. Create order atomically on server and deduct product stock
+    const orderResult = await createOrder({
+      customerName: formData.name,
+      phone: normalizedPhone,
+      governorate: selectedGov,
+      address: formData.address,
+      notes: formData.notes,
+      paymentMethod: formData.paymentMethod === 'cod' ? 'cod' : 'wallet',
+      walletReference: formData.walletReference,
+      hasReceipt: Boolean(paymentReceipt),
+      couponCode: appliedCoupon ? appliedCoupon.code : null,
+      locale,
+      items: cart.map(item => ({
+        productId: item.product.id,
+        quantity: item.quantity,
+      })),
+    });
+
+    if (!orderResult.success || !orderResult.orderId) {
+      if (orderResult.stockUpdates && orderResult.stockUpdates.length > 0) {
+        syncCartProducts(orderResult.stockUpdates);
+      }
+      setErrorMsg(
+        orderResult.error ||
+          (locale === 'en'
+            ? 'An error occurred while placing the order.'
+            : 'حدث خطأ أثناء تسجيل الطلب.')
+      );
       setIsSubmitting(false);
       return;
     }
 
-    const orderId = crypto.randomUUID();
-
-    const paymentNoteDetail = formData.paymentMethod === 'wallet'
-      ? `\n[${paymentSettings.wallet_title} - الرقم المرجعي: ${formData.walletReference}]`
-      : `\n[${paymentSettings.cod_title}${depositAmount > 0 ? ` - تم دفع ${depositAmount} مقدماً من: ${formData.walletReference || 'لم يحدد'}` : ' - بدون عربون'}]`;
-
-    // 1. Insert order
-    const { error: orderError } = await supabase
-      .from('orders')
-      .insert({
-        id: orderId,
-        customer_name: formData.name,
-        phone: formData.phone,
-        governorate: selectedGov,
-        address: formData.address,
-        notes: formData.notes + 
-               (appliedCoupon ? `\n(تم استخدام كود خصم: ${appliedCoupon.code})` : '') +
-               paymentNoteDetail,
-        subtotal_amount: subtotal,
-        shipping_cost: actualShippingCost,
-        total_amount: finalTotal,
-      });
-
-    if (orderError) {
-      console.error('Order Error Details:', orderError.message, orderError.details, orderError.hint, orderError.code);
-      setErrorMsg(locale === 'en' ? `An error occurred while placing the order: ${orderError.message}` : `حدث خطأ أثناء تسجيل الطلب: ${orderError.message}`);
-      setIsSubmitting(false);
-      return;
-    }
-
-    // 2. Insert order items
-    const orderItems = cart.map(item => ({
-      order_id: orderId,
-      product_id: item.product.id,
+    const orderId = orderResult.orderId;
+    const orderFinalTotal = orderResult.totalAmount ?? finalTotal;
+    const orderShippingCost = orderResult.shippingCost ?? actualShippingCost;
+    const orderDepositAmount = orderResult.depositAmount ?? depositAmount;
+    const orderCoupon = orderResult.appliedCoupon ?? appliedCoupon;
+    const orderItemsList = orderResult.orderedItems ?? cart.map(item => ({
+      productId: item.product.id,
+      name: item.product.name,
+      name_en: item.product.name_en ?? null,
       quantity: item.quantity,
-      price_at_time_of_order: item.product.price
+      price: item.product.price,
     }));
 
-    const { error: itemsError } = await supabase
-      .from('order_items')
-      .insert(orderItems);
-
-    if (itemsError) {
-      console.error('Order Items Error:', itemsError);
-    }
-    
-    // 3. Send Telegram Notification
+    // 2. Send Telegram Notification
     try {
-      const orderItemsText = cart.map(item => `- ${item.product.name} (x${item.quantity})`).join('\n');
+      const orderItemsText = orderItemsList.map(item => `- ${item.name} (x${item.quantity})`).join('\n');
       let paymentText = '';
       if (formData.paymentMethod === 'wallet') {
-        paymentText = `${paymentSettings.wallet_title}\n🔢 <b>الرقم المحول منه:</b> ${formData.walletReference}`;
+        paymentText = `${orderResult.walletTitle || paymentSettings.wallet_title}\n🔢 <b>الرقم المحول منه:</b> ${formData.walletReference}`;
       } else {
-        paymentText = `${paymentSettings.cod_title}\n${depositAmount > 0 ? `(تم دفع مبلغ ${depositAmount} مقدماً من: ${formData.walletReference || 'لم يحدد'})` : '(بدون عربون)'}`;
+        paymentText = `${orderResult.codTitle || paymentSettings.cod_title}\n${orderDepositAmount > 0 ? `(تم دفع مبلغ ${orderDepositAmount} مقدماً من: ${formData.walletReference || 'لم يحدد'})` : '(بدون عربون)'}`;
       }
 
       const shortOrderId = orderId.split('-')[0].toUpperCase();
@@ -354,17 +378,17 @@ export default function CheckoutPage() {
 🆔 <b>كود الطلب:</b> #${shortOrderId}
 
 👤 <b>الاسم:</b> ${formData.name}
-📱 <b>الهاتف:</b> ${formData.phone}
+📱 <b>الهاتف:</b> ${normalizedPhone}
 📍 <b>المحافظة:</b> ${selectedGov} (${governorateMap[selectedGov] || selectedGov})
 🏠 <b>العنوان:</b> ${formData.address}
 📝 <b>ملاحظات:</b> ${formData.notes || 'لا يوجد'}
 💳 <b>طريقة الدفع:</b> ${paymentText}
-🎟️ <b>كود الخصم:</b> ${appliedCoupon ? `${appliedCoupon.code} (${appliedCoupon.discount}%)` : 'لا يوجد'}
+🎟️ <b>كود الخصم:</b> ${orderCoupon ? `${orderCoupon.code} (${orderCoupon.discount}%)` : 'لا يوجد'}
 
 🛍️ <b>المنتجات:</b>
 ${orderItemsText}
 
-💰 <b>الإجمالي:</b> ${formatPrice(finalTotal, 'ar')} (بما في ذلك الشحن)
+💰 <b>الإجمالي:</b> ${formatPrice(orderFinalTotal, 'ar')} (بما في ذلك الشحن)
       `;
       
       const tgFormData = new FormData();
@@ -380,9 +404,9 @@ ${orderItemsText}
     // Facebook Pixel Purchase Event
     import('@/utils/fpixel').then(({ trackEvent }) => {
       trackEvent('Purchase', {
-        value: finalTotal,
+        value: orderFinalTotal,
         currency: 'EGP',
-        content_ids: cart.map(item => item.product.id),
+        content_ids: orderItemsList.map(item => item.productId),
         content_type: 'product',
       });
     });
@@ -390,14 +414,14 @@ ${orderItemsText}
     // TikTok Pixel CompletePayment & PlaceAnOrder Event
     import('@/utils/ttpixel').then(({ trackTikTokEvent }) => {
       const tiktokPayload = {
-        contents: cart.map(item => ({
-          content_id: String(item.product.id),
-          content_name: item.product.name,
+        contents: orderItemsList.map(item => ({
+          content_id: String(item.productId),
+          content_name: item.name,
           quantity: item.quantity,
-          price: item.product.price,
+          price: item.price,
           content_type: 'product',
         })),
-        value: finalTotal,
+        value: orderFinalTotal,
         currency: 'EGP',
       };
       trackTikTokEvent('CompletePayment', tiktokPayload);
@@ -408,13 +432,13 @@ ${orderItemsText}
     sendGAEvent('event', 'purchase', {
       transaction_id: orderId,
       currency: 'EGP',
-      value: finalTotal,
-      shipping: actualShippingCost,
-      coupon: appliedCoupon ? appliedCoupon.code : undefined,
-      items: cart.map(item => ({
-        item_id: item.product.id,
-        item_name: item.product.name,
-        price: item.product.price,
+      value: orderFinalTotal,
+      shipping: orderShippingCost,
+      coupon: orderCoupon ? orderCoupon.code : undefined,
+      items: orderItemsList.map(item => ({
+        item_id: item.productId,
+        item_name: item.name,
+        price: item.price,
         quantity: item.quantity
       }))
     });
@@ -444,17 +468,48 @@ ${orderItemsText}
           <div className={styles.formGroup}>
             <label htmlFor="phone">{t('checkout.phone')}</label>
             <input 
+              ref={phoneInputRef}
               type="tel" 
               id="phone" 
               name="phone" 
               required 
-              minLength={11} 
+              placeholder={t('checkout.phonePlaceholder')}
               title={t('checkout.phoneNotice')} 
               value={formData.phone} 
-              onChange={handleInputChange} 
+              onChange={(e) => {
+                handleInputChange(e);
+                if (errorMsg) setErrorMsg('');
+              }}
+              onBlur={() => setPhoneTouched(true)}
+              aria-invalid={showInlinePhoneAlert}
+              aria-describedby={showInlinePhoneAlert ? 'phone-validation-alert' : undefined}
               dir="ltr" 
-              style={{ textAlign: isRTL ? 'right' : 'left' }} 
+              style={{
+                textAlign: isRTL ? 'right' : 'left',
+                borderColor: showInlinePhoneAlert ? '#c62828' : undefined,
+              }} 
             />
+            {showInlinePhoneAlert && (
+              <div
+                id="phone-validation-alert"
+                role="alert"
+                style={{
+                  marginTop: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '6px',
+                  backgroundColor: '#ffebee',
+                  color: '#c62828',
+                  border: '1px solid #ef9a9a',
+                  fontSize: '0.88rem',
+                  lineHeight: 1.6,
+                  fontWeight: isNonEgyptianCode ? 600 : 500,
+                }}
+              >
+                {isNonEgyptianCode
+                  ? `⚠️ ${t('checkout.phoneNonEgyptianError')}`
+                  : t('checkout.phoneInvalidEgyptianError')}
+              </div>
+            )}
           </div>
 
           <div className={styles.formGroup}>
@@ -488,14 +543,37 @@ ${orderItemsText}
           <div className={styles.summaryItems}>
             {cart.map((item, index) => {
               const product = getLocalizedProduct(item.product, locale);
+              const stock = item.product.stock_quantity;
+              const isOut = stock !== undefined && stock !== null && stock <= 0;
+              const isOver = stock !== undefined && stock !== null && stock > 0 && item.quantity > stock;
               return (
-                <div key={index} className={styles.summaryItem}>
-                  <span className={styles.summaryItemName}>{product.name} (x{item.quantity})</span>
-                  <span>{formatPrice(product.price, locale)}</span>
+                <div key={index} className={styles.summaryItem} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '4px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span className={styles.summaryItemName}>{product.name} (x{item.quantity})</span>
+                    <span>{formatPrice(product.price, locale)}</span>
+                  </div>
+                  {(isOut || isOver) && (
+                    <div style={{ color: '#c62828', fontSize: '0.82rem', fontWeight: 600 }}>
+                      {isOut
+                        ? (locale === 'en' ? 'Out of stock' : 'نفد من المخزون')
+                        : (locale === 'en' ? `Only ${stock} left in stock` : `المتبقي في المخزون: ${stock} فقط`)}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
+
+          {cart.some((item) => item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (item.product.stock_quantity <= 0 || item.quantity > item.product.stock_quantity)) && (
+            <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '10px 12px', borderRadius: '6px', marginTop: '10px', fontSize: '0.88rem', fontWeight: 600 }}>
+              {locale === 'en'
+                ? 'Some items in your cart exceed available stock. '
+                : 'بعض المنتجات في سلتك لم تعد متوفرة بالكمية المطلوبة. '}
+              <Link href="/cart" style={{ color: '#8e0000', textDecoration: 'underline' }}>
+                {locale === 'en' ? 'Update Cart' : 'تعديل السلة'}
+              </Link>
+            </div>
+          )}
           
           <hr className={styles.divider} />
           
@@ -744,7 +822,16 @@ ${orderItemsText}
             )}
           </div>
           
-          {errorMsg && <div style={{ color: 'red', marginBottom: 'var(--spacing-md)' }}>{errorMsg}</div>}
+          {errorMsg && (
+            <div style={{ color: '#c62828', backgroundColor: '#ffebee', padding: '12px', borderRadius: '6px', marginBottom: 'var(--spacing-md)', fontSize: '0.95rem', lineHeight: 1.6 }}>
+              <div>{errorMsg}</div>
+              <div style={{ marginTop: '6px' }}>
+                <Link href="/cart" style={{ color: '#8e0000', fontWeight: 'bold', textDecoration: 'underline' }}>
+                  {locale === 'en' ? 'Review Shopping Cart' : 'مراجعة سلة المشتريات'}
+                </Link>
+              </div>
+            </div>
+          )}
           
           <button 
             type="submit" 

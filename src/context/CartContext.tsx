@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { sendGAEvent } from '@next/third-parties/google';
 import { trackMetric, trackCartEvent } from '@/app/actions/track';
 
@@ -23,11 +23,18 @@ export type CartItem = {
   quantity: number;
 };
 
+export type ProductStockSyncItem = {
+  id: number;
+  price?: number;
+  stock_quantity?: number | null;
+};
+
 type CartContextType = {
   cart: CartItem[];
   addToCart: (product: Product, quantity?: number) => void;
   removeFromCart: (productId: number) => void;
   updateQuantity: (productId: number, quantity: number) => void;
+  syncCartProducts: (updates: ProductStockSyncItem[]) => void;
   clearCart: () => void;
   totalItems: number;
   totalPrice: number;
@@ -164,6 +171,45 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const syncCartProducts = useCallback((updates: ProductStockSyncItem[]) => {
+    if (!updates || updates.length === 0) return;
+
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    setCart((prevCart) => {
+      let changed = false;
+      const nextCart = prevCart.map((item) => {
+        const fresh = updateMap.get(item.product.id);
+        if (!fresh) return item;
+
+        const nextStock =
+          fresh.stock_quantity !== undefined && fresh.stock_quantity !== null
+            ? fresh.stock_quantity
+            : undefined;
+        const nextPrice =
+          typeof fresh.price === 'number' ? fresh.price : item.product.price;
+
+        if (
+          item.product.stock_quantity === nextStock &&
+          item.product.price === nextPrice
+        ) {
+          return item;
+        }
+
+        changed = true;
+        return {
+          ...item,
+          product: {
+            ...item.product,
+            price: nextPrice,
+            stock_quantity: nextStock,
+          },
+        };
+      });
+
+      return changed ? nextCart : prevCart;
+    });
+  }, []);
+
   const clearCart = () => {
     setCart([]);
   };
@@ -176,7 +222,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, updateQuantity, clearCart, totalItems, totalPrice }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, updateQuantity, syncCartProducts, clearCart, totalItems, totalPrice }}>
       {children}
     </CartContext.Provider>
   );
