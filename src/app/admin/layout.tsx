@@ -13,7 +13,7 @@ export default function AdminLayout({
   const isLoginPage = pathname === '/admin/login';
 
   return (
-    <div className={styles.adminLayout}>
+    <div className={styles.adminLayout} dir="rtl">
       {/* Sidebar */}
       {!isLoginPage && (
       <aside className={styles.sidebar}>

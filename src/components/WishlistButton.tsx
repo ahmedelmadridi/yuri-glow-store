@@ -1,6 +1,7 @@
 'use client';
 
 import { useWishlist } from '@/hooks/useWishlist';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface WishlistButtonProps {
   productId: number;
@@ -9,6 +10,7 @@ interface WishlistButtonProps {
 
 export default function WishlistButton({ productId, style }: WishlistButtonProps) {
   const { toggleWishlist, isInWishlist } = useWishlist();
+  const { locale } = useLanguage();
   const inWishlist = isInWishlist(productId);
 
   return (
@@ -34,7 +36,11 @@ export default function WishlistButton({ productId, style }: WishlistButtonProps
         transition: 'all 0.3s ease',
         ...style
       }}
-      title={inWishlist ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+      title={
+        locale === 'en'
+          ? (inWishlist ? 'Remove from wishlist' : 'Add to wishlist')
+          : (inWishlist ? 'إزالة من المفضلة' : 'إضافة للمفضلة')
+      }
     >
       {inWishlist ? '♥' : '♡'}
     </button>

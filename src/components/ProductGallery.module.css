@@ -5,11 +5,62 @@
 }
 
 .mainImageWrapper {
+  position: relative;
   width: 100%;
   border-radius: var(--border-radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-sm);
   background-color: white;
+}
+
+.discountBadge {
+  position: absolute;
+  top: 20px;
+  inset-inline-start: 20px;
+  background-color: #e74c3c;
+  color: white;
+  padding: 6px 16px;
+  border-radius: 20px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  z-index: 4;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.navButton {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: rgba(255, 255, 255, 0.8);
+  border: none;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+  z-index: 5;
+}
+
+.prevButton {
+  inset-inline-start: 16px;
+}
+
+.nextButton {
+  inset-inline-end: 16px;
+}
+
+@media (max-width: 768px) {
+  .discountBadge {
+    top: 12px;
+    inset-inline-start: 12px;
+    padding: 5px 12px;
+    font-size: 0.8rem;
+  }
 }
 
 .mainImage {

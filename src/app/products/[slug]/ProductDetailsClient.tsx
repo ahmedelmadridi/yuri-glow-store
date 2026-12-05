@@ -83,12 +83,12 @@ export default function ProductDetailsClient({
             <WishlistButton productId={product.id} style={{ position: 'static' }} />
           </div>
           
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: 'var(--spacing-md)' }}>
-            <div className={styles.price} style={{ marginBottom: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: 'var(--spacing-md)' }}>
+            <div className={styles.price} style={{ marginBottom: 0, whiteSpace: 'nowrap' }}>
               {formatPrice(product.price, locale)}
             </div>
-            {product.original_price && (
-              <div style={{ color: '#95a5a6', textDecoration: 'line-through', fontSize: '1.2rem' }}>
+            {product.original_price != null && product.original_price > product.price && (
+              <div style={{ color: '#95a5a6', textDecoration: 'line-through', fontSize: '1.2rem', whiteSpace: 'nowrap' }}>
                 {formatPrice(product.original_price, locale)}
               </div>
             )}

@@ -64,8 +64,14 @@ export const metadata: Metadata = {
 };
 
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { cookies } from 'next/headers';
-import { LanguageProvider, Locale } from '@/context/LanguageContext';
+import { cookies, headers } from 'next/headers';
+import { LanguageProvider } from '@/context/LanguageContext';
+import {
+  LOCALE_COOKIE_NAME,
+  Locale,
+  detectLocaleWithSource,
+  isSupportedLocale,
+} from '@/lib/locale';
 
 export default async function RootLayout({
   children,
@@ -73,8 +79,21 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const cookieStore = await cookies();
-  const cookieLocale = cookieStore.get('NEXT_LOCALE')?.value as Locale | undefined;
-  const locale: Locale = (cookieLocale === 'en' || cookieLocale === 'ar') ? cookieLocale : 'ar';
+  const cookieLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
+
+  let locale: Locale;
+  let hasServerLocale = false;
+
+  if (isSupportedLocale(cookieLocale)) {
+    locale = cookieLocale;
+    hasServerLocale = true;
+  } else {
+    const headerList = await headers();
+    const detected = detectLocaleWithSource(headerList.get('accept-language'));
+    locale = detected.locale;
+    hasServerLocale = detected.hasExplicitLanguage;
+  }
+
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
 
   const { data: settings } = await supabaseAdmin.from('store_settings').select('*');
@@ -95,7 +114,7 @@ export default async function RootLayout({
         </Suspense>
         <ViewCounter />
         <WhatsAppButton />
-        <LanguageProvider initialLocale={locale}>
+        <LanguageProvider initialLocale={locale} hasServerLocale={hasServerLocale}>
           <CartProvider>
             <Header />
             <main>{children}</main>

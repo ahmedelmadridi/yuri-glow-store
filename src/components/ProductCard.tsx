@@ -43,13 +43,13 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
           <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', backgroundColor: 'rgba(0,0,0,0.7)', color: 'white', padding: '8px 16px', borderRadius: '4px', fontWeight: 'bold', fontSize: '1.2rem', zIndex: 10, whiteSpace: 'nowrap' }}>
             {t('common.outOfStock')}
           </div>
-        ) : calculatedDiscount ? (
+        ) : calculatedDiscount && calculatedDiscount > 0 ? (
           <div className={styles.discountBadge}>
             {locale === 'en' ? `${calculatedDiscount}% OFF` : `خصم ${calculatedDiscount}%`}
           </div>
         ) : null}
 
-        <div onClick={(e) => e.preventDefault()} style={{ position: 'absolute', top: '10px', left: '10px', zIndex: 10 }}>
+        <div onClick={(e) => e.preventDefault()} style={{ position: 'absolute', top: '10px', insetInlineEnd: '10px', zIndex: 10 }}>
           <WishlistButton productId={product.id} />
         </div>
       </Link>

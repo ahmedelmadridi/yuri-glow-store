@@ -90,7 +90,7 @@ export async function getCartStockSnapshot(
 }
 
 export async function createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
-  const locale: 'ar' | 'en' = input.locale === 'en' ? 'en' : 'ar';
+  const locale: 'ar' | 'en' = input.locale === 'ar' ? 'ar' : 'en';
 
   try {
     const customerName = (input.customerName || '').trim();
