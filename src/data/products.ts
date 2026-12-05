@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterAndRankProducts } from '@/lib/productSearch';
 import productTranslations from './productTranslations.json';
@@ -65,7 +66,7 @@ export async function getProducts(searchQuery?: string): Promise<Product[]> {
   return products;
 }
 
-export async function getProductById(id: number): Promise<Product | null> {
+export const getProductById = cache(async (id: number): Promise<Product | null> => {
   const { data, error } = await supabase
     .from('products')
     .select('*')
@@ -78,7 +79,7 @@ export async function getProductById(id: number): Promise<Product | null> {
   }
 
   return data;
-}
+});
 
 export async function getRelatedProducts(category: string, currentProductId: number, limit: number = 4): Promise<Product[]> {
   const { data, error } = await supabase

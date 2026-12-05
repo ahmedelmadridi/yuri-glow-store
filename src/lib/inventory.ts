@@ -329,9 +329,15 @@ export function revalidateInventoryPaths(productSlugs: string[] = []): void {
   try {
     revalidatePath('/', 'layout');
     revalidatePath('/');
+    revalidatePath('/ar');
+    revalidatePath('/en');
     revalidatePath('/products');
-    revalidatePath('/products/[slug]', 'page');
+    revalidatePath('/ar/products');
+    revalidatePath('/en/products');
+    revalidatePath('/(store)/[locale]/products/[slug]', 'page');
     revalidatePath('/wishlist');
+    revalidatePath('/ar/wishlist');
+    revalidatePath('/en/wishlist');
     revalidatePath('/api/feed/csv');
     revalidatePath('/admin');
     revalidatePath('/admin/products');
@@ -339,6 +345,8 @@ export function revalidateInventoryPaths(productSlugs: string[] = []): void {
 
     for (const slug of productSlugs) {
       revalidatePath(`/products/${slug}`);
+      revalidatePath(`/ar/products/${slug}`);
+      revalidatePath(`/en/products/${slug}`);
     }
   } catch (err) {
     console.warn('Revalidate inventory paths warning:', err);

@@ -4,41 +4,40 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import Script from 'next/script';
 import { useEffect } from 'react';
 
-// استبدل هذا الرقم برقم حساب إعلانات جوجل الخاص بك (Conversion ID)
-// يبدأ عادة بـ AW-
-const GOOGLE_ADS_ID = 'AW-YOUR_GOOGLE_ADS_ID_HERE';
+// Set NEXT_PUBLIC_GOOGLE_ADS_ID in environment variables (starts with AW-)
+const GOOGLE_ADS_ID = process.env.NEXT_PUBLIC_GOOGLE_ADS_ID || '';
+const isValidGoogleAdsId =
+  GOOGLE_ADS_ID.startsWith('AW-') && !GOOGLE_ADS_ID.includes('YOUR_');
 
 export default function GoogleAdsTracking() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    // تتبع مشاهدات الصفحة عند التنقل
-    if (typeof window !== 'undefined' && typeof (window as any).gtag === 'function') {
-      (window as any).gtag('config', GOOGLE_ADS_ID, {
+    if (!isValidGoogleAdsId) return;
+    const win = window as Window & { gtag?: (...args: unknown[]) => void };
+    if (typeof window !== 'undefined' && typeof win.gtag === 'function') {
+      win.gtag('config', GOOGLE_ADS_ID, {
         page_path: pathname + (searchParams?.toString() ? `?${searchParams.toString()}` : ''),
       });
     }
   }, [pathname, searchParams]);
 
+  if (!isValidGoogleAdsId) {
+    return null;
+  }
+
   return (
-    <>
-      {/* 
-        نحن نعتمد هنا على أنك تستخدم بالفعل <GoogleAnalytics> في layout.tsx 
-        وهو يقوم بتحميل مكتبة gtag.js الأساسية. 
-        هنا نقوم فقط بتهيئة إعلانات جوجل وربطها.
-      */}
-      <Script
-        id="google-ads-config"
-        strategy="afterInteractive"
-        dangerouslySetInnerHTML={{
-          __html: `
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('config', '${GOOGLE_ADS_ID}');
-          `,
-        }}
-      />
-    </>
+    <Script
+      id="google-ads-config"
+      strategy="afterInteractive"
+      dangerouslySetInnerHTML={{
+        __html: `
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('config', '${GOOGLE_ADS_ID}');
+        `,
+      }}
+    />
   );
 }

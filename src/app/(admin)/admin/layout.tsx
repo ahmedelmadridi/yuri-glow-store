@@ -29,6 +29,9 @@ export default function AdminLayout({
               <Link href="/admin/orders" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/orders') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>الطلبات الواردة</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>
+              <Link href="/admin/customers" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/customers') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>العملاء والتصنيفات</Link>
+            </li>
+            <li style={{ marginBottom: '4px' }}>
               <Link href="/admin/products" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/products') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>إدارة المنتجات</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>

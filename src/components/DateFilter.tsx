@@ -31,6 +31,7 @@ export default function DateFilter() {
         <option value="today">اليوم</option>
         <option value="7d">آخر 7 أيام</option>
         <option value="30d">آخر 30 يوم</option>
+        <option value="90d">آخر 90 يوم</option>
         <option value="1y">آخر سنة</option>
       </select>
     </div>

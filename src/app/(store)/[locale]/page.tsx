@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
-import styles from './page.module.css';
+import { notFound } from 'next/navigation';
+import styles from '@/app/page.module.css';
 
 // Mock data for featured products
 import { getProducts } from '@/data/products';
@@ -12,18 +11,31 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import HeroSlider from '@/components/HeroSlider';
 import TestimonialSlider from '@/components/TestimonialSlider';
 import ShopByConcern from '@/components/ShopByConcern';
-
 import LocalizedText from '@/components/LocalizedText';
+import { isSupportedLocale } from '@/lib/locale';
+import { buildHomeJsonLd, getPageMetadata } from '@/lib/seo';
 
-export const metadata: Metadata = {
-  alternates: {
-    canonical: '/',
-  },
-};
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  return getPageMetadata('home', isSupportedLocale(locale) ? locale : 'ar');
+}
 
 export const revalidate = 3600; // Cache the home page for 1 hour
 
-export default async function Home() {
+export default async function Home({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  if (!isSupportedLocale(locale)) {
+    notFound();
+  }
+  const jsonLdList = buildHomeJsonLd(locale);
   const allProducts = await getProducts();
   const inStockProducts = allProducts.filter(p => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0));
   let featuredProducts = inStockProducts.slice(0, 6);
@@ -76,6 +88,13 @@ export default async function Home() {
 
   return (
     <>
+      {jsonLdList.map((schema, index) => (
+        <script
+          key={index}
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        />
+      ))}
       <section className={styles.heroFullWidth}>
         <HeroSlider images={bannerImages} />
       </section>

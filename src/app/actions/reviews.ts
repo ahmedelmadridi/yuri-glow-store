@@ -46,7 +46,10 @@ export async function approveReview(reviewId: number, productId: number) {
 
   const product = await getProductById(productId);
   if (product) {
-    revalidatePath(`/products/${createProductSlug(product.name, product.id)}`);
+    const slug = createProductSlug(product.name, product.id);
+    revalidatePath(`/products/${slug}`);
+    revalidatePath(`/ar/products/${slug}`);
+    revalidatePath(`/en/products/${slug}`);
   }
   revalidatePath(`/admin/reviews`);
   return { success: true };
@@ -65,7 +68,10 @@ export async function deleteReview(reviewId: number, productId: number) {
 
   const product = await getProductById(productId);
   if (product) {
-    revalidatePath(`/products/${createProductSlug(product.name, product.id)}`);
+    const slug = createProductSlug(product.name, product.id);
+    revalidatePath(`/products/${slug}`);
+    revalidatePath(`/ar/products/${slug}`);
+    revalidatePath(`/en/products/${slug}`);
   }
   revalidatePath(`/admin/reviews`);
   return { success: true };

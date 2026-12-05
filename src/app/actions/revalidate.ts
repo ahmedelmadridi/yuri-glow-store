@@ -3,8 +3,12 @@
 import { revalidatePath } from 'next/cache'
 
 export async function revalidateStore() {
+  revalidatePath('/', 'layout')
   revalidatePath('/')
+  revalidatePath('/ar')
+  revalidatePath('/en')
   revalidatePath('/products')
+  revalidatePath('/ar/products')
+  revalidatePath('/en/products')
   revalidatePath('/admin/products')
-  // We also want to revalidate dynamic paths if possible, but these cover the main ones
 }

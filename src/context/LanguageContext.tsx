@@ -71,6 +71,13 @@ export function LanguageProvider({
 
   useEffect(() => {
     const syncLocale = (preferNavigator = false) => {
+      const currentPath = window.location.pathname;
+      if (currentPath === '/en' || currentPath.startsWith('/en/')) {
+        setLocaleState('en');
+        applyDocumentLocale('en');
+        return;
+      }
+
       const savedStorage = localStorage.getItem(LOCALE_STORAGE_KEY);
       if (isSupportedLocale(savedStorage)) {
         setLocaleState(savedStorage);

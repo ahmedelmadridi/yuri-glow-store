@@ -3,8 +3,6 @@
 import { useCart, Product } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useState } from 'react';
-import { trackEvent } from '@/utils/fpixel';
-import { trackTikTokEvent } from '@/utils/ttpixel';
 import styles from './AddToCartButton.module.css';
 
 export default function AddToCartButton({ product }: { product: Product }) {
@@ -15,29 +13,6 @@ export default function AddToCartButton({ product }: { product: Product }) {
 
   const handleAdd = () => {
     addToCart(product, quantity);
-    
-    // Facebook Pixel AddToCart Event
-    trackEvent('AddToCart', {
-      content_name: product.name,
-      content_ids: [product.id],
-      content_type: 'product',
-      value: product.price * quantity,
-      currency: 'EGP'
-    });
-
-    // TikTok Pixel AddToCart Event
-    trackTikTokEvent('AddToCart', {
-      contents: [
-        {
-          content_id: String(product.id),
-          content_name: product.name,
-          content_type: 'product',
-        }
-      ],
-      value: product.price * quantity,
-      currency: 'EGP'
-    });
-
     setAdded(true);
     setTimeout(() => setAdded(false), 2000);
   };

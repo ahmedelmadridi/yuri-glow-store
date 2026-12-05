@@ -1,14 +1,30 @@
 "use client";
 
+import { usePathname, useRouter } from 'next/navigation';
 import { useLanguage } from '@/context/LanguageContext';
 
 export default function LanguageSwitcher() {
-  const { locale, toggleLocale } = useLanguage();
+  const { locale, setLocale } = useLanguage();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  const handleToggle = () => {
+    const nextLocale = locale === 'ar' ? 'en' : 'ar';
+    setLocale(nextLocale);
+
+    if (nextLocale === 'ar' && (pathname === '/en' || pathname.startsWith('/en/'))) {
+      const targetPath = pathname === '/en' ? '/' : pathname.slice(3);
+      router.push(targetPath);
+      return;
+    }
+
+    router.refresh();
+  };
 
   return (
     <button
       type="button"
-      onClick={toggleLocale}
+      onClick={handleToggle}
       aria-label={locale === 'ar' ? 'Switch to English' : 'التحويل إلى العربية'}
       title={locale === 'ar' ? 'English' : 'عربي'}
       style={{

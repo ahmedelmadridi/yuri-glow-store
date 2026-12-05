@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo, useEffect } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useState, useMemo } from 'react';
+import { useSearchParams } from 'next/navigation';
 import ProductCard from './ProductCard';
 import { Product } from '@/data/products';
 import { useLanguage } from '@/context/LanguageContext';
 import { getAllConcerns, getConcernById, filterProductsByConcern } from '@/data/concerns';
+import { filterAndRankProducts } from '@/lib/productSearch';
 import pageStyles from '@/app/page.module.css';
 import styles from './SortableProductGrid.module.css';
 
@@ -24,19 +25,17 @@ export default function SortableProductGrid({
   productSales = {},
   initialConcern,
 }: SortableProductGridProps) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { locale, t } = useLanguage();
   
-  const currentConcernParam = searchParams.get('concern') || initialConcern || 'all';
-  const [selectedConcern, setSelectedConcern] = useState<string>(currentConcernParam);
+  const searchQuery = searchParams.get('q')?.trim() || '';
+  const selectedConcern = searchParams.get('concern') || initialConcern || 'all';
   const [sortOption, setSortOption] = useState<SortOption>('default');
 
-  // Sync state if URL changes externally
-  useEffect(() => {
-    const fromUrl = searchParams.get('concern') || 'all';
-    setSelectedConcern(fromUrl);
-  }, [searchParams]);
+  const searchedProducts = useMemo(() => {
+    if (!searchQuery) return products;
+    return filterAndRankProducts(products, searchQuery);
+  }, [products, searchQuery]);
 
   const allConcerns = useMemo(() => getAllConcerns(locale), [locale]);
   const activeConcernInfo = useMemo(() => {
@@ -46,8 +45,6 @@ export default function SortableProductGrid({
 
   // Handle concern selection
   const handleConcernClick = (concernId: string) => {
-    setSelectedConcern(concernId);
-    
     // Construct new searchParams preserving search queries like `q`
     const params = new URLSearchParams(searchParams.toString());
     if (concernId === 'all') {
@@ -57,15 +54,15 @@ export default function SortableProductGrid({
     }
 
     const newQueryString = params.toString();
-    const newUrl = `/products${newQueryString ? `?${newQueryString}` : ''}`;
+    const newUrl = `${window.location.pathname}${newQueryString ? `?${newQueryString}` : ''}`;
     window.history.replaceState(null, '', newUrl);
   };
 
   // Filter products by concern
   const filteredProducts = useMemo(() => {
-    if (selectedConcern === 'all') return products;
-    return filterProductsByConcern(products, selectedConcern);
-  }, [products, selectedConcern]);
+    if (selectedConcern === 'all') return searchedProducts;
+    return filterProductsByConcern(searchedProducts, selectedConcern);
+  }, [searchedProducts, selectedConcern]);
 
   // Sort products
   const sortedProducts = useMemo(() => {
@@ -99,11 +96,11 @@ export default function SortableProductGrid({
           >
             <span>✨</span>
             <span>{t('concerns.allConcerns')}</span>
-            <span style={{ opacity: 0.7, fontSize: '0.8rem' }}>({products.length})</span>
+            <span style={{ opacity: 0.7, fontSize: '0.8rem' }}>({searchedProducts.length})</span>
           </button>
 
           {allConcerns.map((concern) => {
-            const count = filterProductsByConcern(products, concern.id).length;
+            const count = filterProductsByConcern(searchedProducts, concern.id).length;
             const isActive = selectedConcern === concern.id;
             return (
               <button
@@ -206,17 +203,21 @@ export default function SortableProductGrid({
       {sortedProducts.length === 0 ? (
         <div style={{ textAlign: 'center', padding: 'var(--spacing-3xl) 0', color: 'var(--color-text-light)' }}>
           <p style={{ fontSize: '1.1rem', marginBottom: 'var(--spacing-md)' }}>
-            {locale === 'en'
-              ? 'No products found for this skin concern.'
-              : 'لم يتم العثور على منتجات مطابقة لهذا التصنيف.'}
+            {searchQuery
+              ? t('search.noResults')
+              : locale === 'en'
+                ? 'No products found for this skin concern.'
+                : 'لم يتم العثور على منتجات مطابقة لهذا التصنيف.'}
           </p>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => handleConcernClick('all')}
-          >
-            {locale === 'en' ? 'View All Products' : 'عرض جميع المنتجات'}
-          </button>
+          {selectedConcern !== 'all' && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => handleConcernClick('all')}
+            >
+              {locale === 'en' ? 'View All Products' : 'عرض جميع المنتجات'}
+            </button>
+          )}
         </div>
       ) : (
         <div className={pageStyles.productGrid}>

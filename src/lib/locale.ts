@@ -6,8 +6,42 @@ export const LOCALE_STORAGE_KEY = 'yuri_lang';
 
 const ARABIC_SUBTAGS = new Set(['ar', 'arz']);
 
+// Common search, SEO, social, and performance crawlers that should receive
+// consistent Arabic SSR HTML + metadata on canonical root URLs.
+const CRAWLER_USER_AGENT_REGEX =
+  /bot|crawler|spider|slurp|mediapartners|adsbot|lighthouse|pagespeed|gtmetrix|pingdom|headlesschrome|facebookexternalhit|facebot|twitterbot|linkedinbot|whatsapp|telegrambot|slackbot|discordbot|pinterest|applebot|duckduckbot|yandex|baiduspider|semrush|ahrefs|mj12bot|dotbot|screaming frog|petalbot|bytespider|gptbot|claudebot|perplexitybot|google-inspectiontool|storebot-google/i;
+
 export function isSupportedLocale(value: string | null | undefined): value is Locale {
   return value === 'ar' || value === 'en';
+}
+
+export function isCrawlerUserAgent(userAgent: string | null | undefined): boolean {
+  if (!userAgent) return false;
+  return CRAWLER_USER_AGENT_REGEX.test(userAgent);
+}
+
+/**
+ * Resolves the storefront locale for an incoming HTTP request in Proxy.
+ * Crawlers on canonical root URLs always receive Arabic ('ar') so HTML lang,
+ * page content, and Arabic SEO metadata stay aligned.
+ */
+export function resolveRequestLocale({
+  cookieLocale,
+  acceptLanguage,
+  userAgent,
+}: {
+  cookieLocale?: string | null;
+  acceptLanguage?: string | null;
+  userAgent?: string | null;
+}): Locale {
+  if (isCrawlerUserAgent(userAgent)) {
+    return 'ar';
+  }
+  if (isSupportedLocale(cookieLocale)) {
+    return cookieLocale;
+  }
+  const detected = detectLocaleWithSource(acceptLanguage);
+  return detected.hasExplicitLanguage ? detected.locale : 'ar';
 }
 
 /**

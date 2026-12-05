@@ -1,5 +1,6 @@
-import Link from 'next/link';
-import styles from '../page.module.css';
+import { Suspense } from 'react';
+import { notFound } from 'next/navigation';
+import styles from '@/app/page.module.css';
 
 import { getProducts } from '@/data/products';
 import SearchBar from '@/components/SearchBar';
@@ -7,24 +8,30 @@ import SortableProductGrid from '@/components/SortableProductGrid';
 import LocalizedText from '@/components/LocalizedText';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { Metadata } from 'next';
+import { isSupportedLocale } from '@/lib/locale';
+import { getPageMetadata } from '@/lib/seo';
 
-export const metadata: Metadata = {
-  title: 'تسوق جميع منتجات العناية بالبشرة | Yuri Glow',
-  description: 'تصفحي مجموعتنا الكاملة من منتجات العناية بالبشرة الكورية الأصيلة، ماسكات، سيروم، كريمات، وكل ما تحتاجينه لبشرة نضرة ومشرقة من يوري جلو.',
-  alternates: {
-    canonical: '/products',
-  },
-};
+export const revalidate = 3600;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  return getPageMetadata('products', isSupportedLocale(locale) ? locale : 'ar');
+}
 
 export default async function ProductsPage({
-  searchParams,
+  params,
 }: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
+  params: Promise<{ locale: string }>;
 }) {
-  const resolvedParams = await searchParams;
-  const query = typeof resolvedParams.q === 'string' ? resolvedParams.q : undefined;
-  const concern = typeof resolvedParams.concern === 'string' ? resolvedParams.concern : undefined;
-  const products = await getProducts(query);
+  const { locale } = await params;
+  if (!isSupportedLocale(locale)) {
+    notFound();
+  }
+  const products = await getProducts();
   
   // Fetch ratings
   const { data: reviews } = await supabaseAdmin
@@ -67,19 +74,22 @@ export default async function ProductsPage({
         <LocalizedText path="home.exploreProducts" fallback="تصفحي مجموعتنا الكاملة من منتجات العناية بالبشرة الكورية الأصيلة" />
       </p>
 
-      <SearchBar />
+      <Suspense fallback={null}>
+        <SearchBar />
+      </Suspense>
 
       {products.length === 0 ? (
         <div style={{ textAlign: 'center', padding: 'var(--spacing-3xl) 0', color: 'var(--color-text-light)' }}>
           <LocalizedText path="search.noResults" fallback="لا توجد منتجات مطابقة لبحثك." />
         </div>
       ) : (
-        <SortableProductGrid
-          products={products}
-          productRatings={productRatings}
-          productSales={productSales}
-          initialConcern={concern}
-        />
+        <Suspense fallback={null}>
+          <SortableProductGrid
+            products={products}
+            productRatings={productRatings}
+            productSales={productSales}
+          />
+        </Suspense>
       )}
     </div>
   );
