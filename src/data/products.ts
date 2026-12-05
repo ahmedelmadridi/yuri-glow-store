@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { filterAndRankProducts } from '@/lib/productSearch';
 import productTranslations from './productTranslations.json';
 
 export interface Product {
@@ -46,23 +47,22 @@ export function getLocalizedProduct<T extends { id: number; name: string; catego
 }
 
 export async function getProducts(searchQuery?: string): Promise<Product[]> {
-  let query = supabase
+  const { data, error } = await supabase
     .from('products')
     .select('*')
     .order('id', { ascending: true });
-
-  if (searchQuery) {
-    query = query.ilike('name', `%${searchQuery}%`);
-  }
-
-  const { data, error } = await query;
 
   if (error) {
     console.error('Error fetching products:', error);
     return [];
   }
 
-  return data || [];
+  const products = data || [];
+  if (searchQuery && searchQuery.trim()) {
+    return filterAndRankProducts(products, searchQuery);
+  }
+
+  return products;
 }
 
 export async function getProductById(id: number): Promise<Product | null> {
