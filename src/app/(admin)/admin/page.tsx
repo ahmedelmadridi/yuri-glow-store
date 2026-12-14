@@ -278,28 +278,6 @@ export default async function AdminDashboard({
   const addToCartChange = calculateChange(currentMetrics.addToCart, previousMetrics.addToCart);
   const checkoutChange = calculateChange(currentMetrics.initiateCheckout, previousMetrics.initiateCheckout);
 
-  // Best selling products tracking (for the selected period)
-  const productSalesCount: Record<string, { name: string, quantity: number, revenue: number }> = {};
-  currentStats.validOrders.forEach(order => {
-    order.order_items?.forEach((item: any) => {
-      const quantity = item.quantity || 0;
-      const price = item.price_at_time_of_order || 0;
-      const pId = item.product_id;
-      if (!productSalesCount[pId]) {
-        productSalesCount[pId] = {
-          name: item.products?.name || 'منتج محذوف',
-          quantity: 0,
-          revenue: 0
-        };
-      }
-      productSalesCount[pId].quantity += quantity;
-      productSalesCount[pId].revenue += (price * quantity);
-    });
-  });
-
-  const bestSellers = Object.values(productSalesCount)
-    .sort((a, b) => b.quantity - a.quantity);
-
   // Inventory Alerts (Products with stock strictly less than 5)
   const lowStockProducts = products?.filter(p => (p.stock_quantity ?? 0) < 5) || [];
 
@@ -534,51 +512,6 @@ export default async function AdminDashboard({
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'var(--spacing-xl)' }}>
         
-        {/* Best Sellers */}
-        <div style={{ backgroundColor: 'white', padding: 'var(--spacing-xl)', borderRadius: 'var(--border-radius-lg)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-sm)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
-            <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--color-primary-dark)' }}>المنتجات الأكثر مبيعاً 🏆</h2>
-            <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)' }}>
-              {periodLabel}
-            </span>
-          </div>
-          {bestSellers.length > 0 ? (
-            <ExpandableContainer
-              totalCount={bestSellers.length}
-              initialChildren={
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                  {bestSellers.slice(0, 5).map((item, idx) => (
-                    <li key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 0', borderBottom: idx !== Math.min(bestSellers.length, 5) - 1 ? '1px solid var(--color-border)' : 'none' }}>
-                      <span style={{ fontWeight: '500' }}>{item.name}</span>
-                      <div style={{ display: 'flex', gap: '16px', color: 'var(--color-text-light)' }}>
-                        <span>{item.quantity} قطعة</span>
-                        <span style={{ fontWeight: 'bold', color: 'var(--color-primary)' }}>{formatPrice(item.revenue)}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              }
-              expandedChildren={
-                bestSellers.length > 5 ? (
-                  <ul style={{ listStyle: 'none', padding: 0, margin: 0, borderTop: '1px solid var(--color-border)' }}>
-                    {bestSellers.slice(5).map((item, idx) => (
-                      <li key={idx + 5} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 0', borderBottom: idx !== bestSellers.length - 6 ? '1px solid var(--color-border)' : 'none' }}>
-                        <span style={{ fontWeight: '500' }}>{item.name}</span>
-                        <div style={{ display: 'flex', gap: '16px', color: 'var(--color-text-light)' }}>
-                          <span>{item.quantity} قطعة</span>
-                          <span style={{ fontWeight: 'bold', color: 'var(--color-primary)' }}>{formatPrice(item.revenue)}</span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : undefined
-              }
-            />
-          ) : (
-            <p style={{ color: 'var(--color-text-light)' }}>لا توجد مبيعات بعد.</p>
-          )}
-        </div>
-
         {/* Low Stock Alerts */}
         <div style={{ backgroundColor: 'white', padding: 'var(--spacing-xl)', borderRadius: 'var(--border-radius-lg)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-sm)' }}>
           <h2 style={{ marginBottom: 'var(--spacing-md)', fontSize: '1.2rem', color: '#e74c3c' }}>تنبيهات المخزون (أقل من 5 قطع) ⚠️</h2>

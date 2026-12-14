@@ -35,16 +35,10 @@ export default function AdminLayout({
               <Link href="/admin/products" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/products') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>إدارة المنتجات</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>
-              <Link href="/admin/design" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/design') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>تنسيق المتجر</Link>
+              <Link href="/admin/design" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/design') || pathname.startsWith('/admin/announcements') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>تنسيق المتجر وشريط الأخبار</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>
-              <Link href="/admin/announcements" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/announcements') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>شريط الأخبار الإعلاني</Link>
-            </li>
-            <li style={{ marginBottom: '4px' }}>
-              <Link href="/admin/reviews" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/reviews') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>إدارة التقييمات</Link>
-            </li>
-            <li style={{ marginBottom: '4px' }}>
-              <Link href="/admin/testimonials" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/testimonials') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>آراء العملاء (صور)</Link>
+              <Link href="/admin/reviews" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/reviews') || pathname.startsWith('/admin/testimonials') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>التقييمات وآراء العملاء</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>
               <Link href="/admin/coupons" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/coupons') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>أكواد الخصم</Link>

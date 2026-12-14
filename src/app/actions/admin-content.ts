@@ -33,6 +33,7 @@ export async function addAnnouncement(text: string) {
 
     if (error) throw new Error(error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true, data };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -49,6 +50,7 @@ export async function toggleAnnouncement(id: string, is_active: boolean) {
 
     if (error) throw new Error(error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -65,6 +67,7 @@ export async function deleteAnnouncement(id: string) {
 
     if (error) throw new Error(error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -84,6 +87,7 @@ export async function addBanner(image_url: string, sort_order: number) {
 
     if (error) throw new Error(error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true, data };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -109,6 +113,7 @@ export async function deleteBanner(id: string, fileName: string) {
     if (storageError) console.error('Failed to delete image from storage:', storageError);
 
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -128,6 +133,7 @@ export async function addScreenshotReview(image_url: string, sort_order: number)
 
     if (error) throw new Error(error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/reviews');
     return { success: true, data };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -151,6 +157,7 @@ export async function deleteScreenshotReview(id: string, fileName: string) {
     if (storageError) console.error('Failed to delete image from storage:', storageError);
 
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/reviews');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -198,6 +205,7 @@ export async function updateStoreSetting(key: string, value: string) {
 
     if (res.error) throw new Error(res.error.message);
     revalidatePath('/', 'layout');
+    revalidatePath('/admin/design');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };

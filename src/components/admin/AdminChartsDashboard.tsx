@@ -107,6 +107,7 @@ export default function AdminChartsDashboard({
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
           gap: 'var(--spacing-xl)',
+          alignItems: 'start',
         }}
       >
         <HorizontalBarRankingCard
@@ -140,6 +141,7 @@ export default function AdminChartsDashboard({
           secondaryLabel="الكمية"
           secondaryUnit="قطعة"
           barColor="#16a34a"
+          initialLimit={8}
         />
       </div>
     </section>

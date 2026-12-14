@@ -1420,7 +1420,6 @@ export function buildAdminChartsData(params: {
   const totalTopProdRev = Object.values(prodAgg).reduce((s, p) => s + p.revenue, 0);
   const topProducts: RankingItem[] = Object.entries(prodAgg)
     .sort((a, b) => b[1].revenue - a[1].revenue)
-    .slice(0, 8)
     .map(([key, val]) => ({
       key,
       label: val.name,
