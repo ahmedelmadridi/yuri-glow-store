@@ -56,6 +56,9 @@ export default function AdminLayout({
               <Link href="/admin/payment" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/payment') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>طرق الدفع</Link>
             </li>
             <li style={{ marginBottom: '4px' }}>
+              <Link href="/admin/telegram" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/telegram') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>إشعارات تليجرام ✈️</Link>
+            </li>
+            <li style={{ marginBottom: '4px' }}>
               <Link href="/admin/security" style={{ display: 'block', padding: '8px 12px', color: 'white', textDecoration: 'none', borderRadius: '4px', backgroundColor: pathname.startsWith('/admin/security') ? 'rgba(255,255,255,0.1)' : 'transparent' }}>الأمان وكلمة المرور 🔐</Link>
             </li>
           </ul>

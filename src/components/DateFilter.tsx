@@ -104,9 +104,7 @@ export default function DateFilter({ todayDateStr }: DateFilterProps) {
       'today',
       'yesterday',
       '7d',
-      'last_week',
       '30d',
-      'last_month',
       '90d',
       '1y',
     ]);
@@ -413,9 +411,7 @@ export default function DateFilter({ todayDateStr }: DateFilterProps) {
         <option value="today">اليوم</option>
         <option value="yesterday">أمس</option>
         <option value="7d">آخر 7 أيام</option>
-        <option value="last_week">الأسبوع السابق</option>
         <option value="30d">آخر 30 يوم</option>
-        <option value="last_month">الشهر السابق</option>
         <option value="90d">آخر 90 يوم</option>
         <option value="1y">آخر سنة</option>
         <option value="custom">تخصيص من الأجندة...</option>

@@ -1,43 +1,134 @@
-'use server'
+'use server';
 
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8758380465:AAGqNLIADg8xXtf_WRs5px6qwVPnYk0aeqc';
-const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '1023274394';
+import {
+  getTelegramBotToken,
+  loadTelegramSettings,
+  sendTelegramTextMessage,
+} from '@/lib/telegramConfig';
 
-export async function sendTelegramNotification(message: string) {
-  try {
-    if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
-      console.warn('Telegram credentials not configured');
-      return;
+type NotificationCategory = 'orders' | 'security' | 'all';
+
+async function resolveActiveChatIds(category: NotificationCategory): Promise<string[]> {
+  const { settings } = await loadTelegramSettings();
+  return settings.recipients
+    .filter((r) => {
+      if (!r.enabled) return false;
+      if (category === 'orders') return r.notifyOrders;
+      if (category === 'security') return r.notifySecurity;
+      return true;
+    })
+    .map((r) => r.chatId);
+}
+
+interface PhotoPayload {
+  bytes: ArrayBuffer;
+  type: string;
+  name: string;
+}
+
+async function sendOrderToSingleChat(
+  botToken: string,
+  chatId: string,
+  message: string,
+  photoPayload: PhotoPayload | null
+): Promise<void> {
+  if (!photoPayload) {
+    const res = await sendTelegramTextMessage(botToken, chatId, message);
+    if (!res.ok) {
+      console.error(`Failed to send Telegram message to ${chatId}:`, res.error);
     }
-    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        chat_id: TELEGRAM_CHAT_ID,
-        text: message,
-        parse_mode: 'HTML',
-      }),
-    });
-    
-    if (!response.ok) {
-      const errText = await response.text();
-      console.error('Failed to send Telegram message:', errText);
-      // Fallback: If Telegram rejected HTML entities, send as plain text
-      if (errText.includes("can't parse entities")) {
-        const plainText = message.replace(/<[^>]+>/g, '');
-        await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: TELEGRAM_CHAT_ID,
-            text: plainText,
-          }),
-        });
+    return;
+  }
+
+  const photoUrl = `https://api.telegram.org/bot${botToken}/sendPhoto`;
+  let photoSent = false;
+
+  try {
+    // Telegram caption limit is 1024 characters
+    if (message.length <= 1000) {
+      const tgFormData = new FormData();
+      tgFormData.append('chat_id', chatId);
+      tgFormData.append('caption', message);
+      tgFormData.append('parse_mode', 'HTML');
+      tgFormData.append(
+        'photo',
+        new Blob([photoPayload.bytes], { type: photoPayload.type }),
+        photoPayload.name
+      );
+
+      const response = await fetch(photoUrl, {
+        method: 'POST',
+        body: tgFormData,
+      });
+
+      if (response.ok) {
+        photoSent = true;
+      } else {
+        console.error(
+          `Failed to send Telegram photo with caption to ${chatId}:`,
+          await response.text()
+        );
       }
     }
+
+    if (!photoSent) {
+      await sendTelegramTextMessage(botToken, chatId, message);
+
+      const photoOnlyFormData = new FormData();
+      photoOnlyFormData.append('chat_id', chatId);
+      photoOnlyFormData.append(
+        'photo',
+        new Blob([photoPayload.bytes], { type: photoPayload.type }),
+        photoPayload.name
+      );
+      photoOnlyFormData.append('caption', '📸 إيصال التحويل المرفق بالطلب');
+
+      const photoRes = await fetch(photoUrl, {
+        method: 'POST',
+        body: photoOnlyFormData,
+      });
+
+      if (!photoRes.ok) {
+        console.error(
+          `Failed to send Telegram photo separately to ${chatId}:`,
+          await photoRes.text()
+        );
+      }
+      photoSent = true;
+    }
+  } catch (photoErr) {
+    console.error(`Error uploading photo to Telegram (${chatId}):`, photoErr);
+  }
+
+  if (!photoSent) {
+    await sendTelegramTextMessage(botToken, chatId, message);
+  }
+}
+
+export async function sendTelegramNotification(
+  message: string,
+  options?: { category?: NotificationCategory }
+) {
+  try {
+    const botToken = getTelegramBotToken();
+    const chatIds = await resolveActiveChatIds(options?.category ?? 'all');
+
+    if (!botToken || chatIds.length === 0) {
+      console.warn('Telegram credentials or active recipients not configured');
+      return;
+    }
+
+    const results = await Promise.allSettled(
+      chatIds.map((chatId) => sendTelegramTextMessage(botToken, chatId, message))
+    );
+
+    results.forEach((result, idx) => {
+      if (result.status === 'fulfilled' && !result.value.ok) {
+        console.error(`Failed to send Telegram message to ${chatIds[idx]}:`, result.value.error);
+      } else if (result.status === 'rejected') {
+        console.error(`Error sending Telegram notification to ${chatIds[idx]}:`, result.reason);
+      }
+    });
   } catch (error) {
     console.error('Error sending Telegram notification:', error);
   }
@@ -45,75 +136,38 @@ export async function sendTelegramNotification(message: string) {
 
 export async function sendTelegramOrder(formData: FormData) {
   try {
-    const message = formData.get('message') as string;
+    const message = (formData.get('message') as string) || '';
     const photo = formData.get('photo') as File | null;
 
-    if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
-      console.warn('Telegram credentials not configured');
+    const botToken = getTelegramBotToken();
+    const chatIds = await resolveActiveChatIds('orders');
+
+    if (!botToken || chatIds.length === 0) {
+      console.warn('Telegram credentials or active order recipients not configured');
       return;
     }
 
-    let photoSent = false;
-
+    let photoPayload: PhotoPayload | null = null;
     if (photo && photo.size > 0) {
-      try {
-        const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendPhoto`;
-        const tgFormData = new FormData();
-        tgFormData.append('chat_id', TELEGRAM_CHAT_ID);
-
-        // Telegram caption limit is 1024 characters
-        if (message.length <= 1000) {
-          tgFormData.append('caption', message);
-          tgFormData.append('parse_mode', 'HTML');
-          tgFormData.append('photo', photo);
-
-          const response = await fetch(url, {
-            method: 'POST',
-            body: tgFormData,
-          });
-
-          if (response.ok) {
-            photoSent = true;
-          } else {
-            console.error('Failed to send Telegram photo with caption:', await response.text());
-          }
-        }
-
-        // If caption was too long or sending photo with caption failed,
-        // send full text message first, then send photo separately with a short caption
-        if (!photoSent) {
-          await sendTelegramNotification(message);
-
-          const photoOnlyFormData = new FormData();
-          photoOnlyFormData.append('chat_id', TELEGRAM_CHAT_ID);
-          photoOnlyFormData.append('photo', photo);
-          photoOnlyFormData.append('caption', '📸 إيصال التحويل المرفق بالطلب');
-
-          const photoRes = await fetch(url, {
-            method: 'POST',
-            body: photoOnlyFormData,
-          });
-
-          if (!photoRes.ok) {
-            console.error('Failed to send Telegram photo separately:', await photoRes.text());
-          }
-          photoSent = true;
-        }
-      } catch (photoErr) {
-        console.error('Error uploading photo to Telegram:', photoErr);
-      }
+      const bytes = await photo.arrayBuffer();
+      photoPayload = {
+        bytes,
+        type: photo.type || 'image/jpeg',
+        name: photo.name || 'receipt.jpg',
+      };
     }
 
-    // Fallback: If no photo was provided or photo handling encountered an error, send message
-    if (!photoSent) {
-      await sendTelegramNotification(message);
-    }
+    await Promise.allSettled(
+      chatIds.map((chatId) =>
+        sendOrderToSingleChat(botToken, chatId, message, photoPayload)
+      )
+    );
   } catch (error) {
     console.error('Error sending Telegram order:', error);
     try {
       const message = formData.get('message') as string;
       if (message) {
-        await sendTelegramNotification(message);
+        await sendTelegramNotification(message, { category: 'orders' });
       }
     } catch (e) {
       console.error('Ultimate fallback failed:', e);

@@ -41,7 +41,7 @@ export async function sendOtpEmail({ toEmail, otpCode, actionTitle = 'تأكيد
   // إرسال نسخة عبر تيليجرام كطبقة أمان وسرعة إضافية
   try {
     const tgMsg = `🔐 <b>تنبيه أمان - Yuri Glow</b>\n\nتم طلب <b>${actionTitle}</b> للوحة التحكم.\n\nكود التحقق الخاص بك هو:\n<code>${otpCode}</code>\n\n⏳ هذا الكود صالح لمدة 10 دقائق فقط.\nإذا لم تكن أنت من قام بهذا الإجراء، يرجى الحذر.`;
-    await sendTelegramNotification(tgMsg);
+    await sendTelegramNotification(tgMsg, { category: 'security' });
   } catch (tgErr) {
     console.error('Failed to send Telegram security alert:', tgErr);
   }
@@ -118,7 +118,7 @@ export async function sendPasswordChangedNotification(toEmail?: string): Promise
   // تنبيه عبر تيليجرام
   try {
     const tgMsg = `✅ <b>تم تغيير كلمة مرور لوحة التحكم بنجاح!</b>\n\n🕒 الوقت: ${timeFormatted}\nإذا لم تكن أنت من قام بهذا التغيير، يرجى مراجعة لوحة التحكم فوراً!`;
-    await sendTelegramNotification(tgMsg);
+    await sendTelegramNotification(tgMsg, { category: 'security' });
   } catch (e) {
     console.error('Failed to notify Telegram of password change:', e);
   }

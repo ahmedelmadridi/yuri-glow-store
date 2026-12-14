@@ -5,9 +5,7 @@ export type AnalyticsPeriod =
   | 'today'
   | 'yesterday'
   | '7d'
-  | 'last_week'
   | '30d'
-  | 'last_month'
   | '90d'
   | '1y'
   | 'custom';
@@ -236,9 +234,7 @@ const VALID_PRESET_PERIODS = new Set<AnalyticsPeriod>([
   'today',
   'yesterday',
   '7d',
-  'last_week',
   '30d',
-  'last_month',
   '90d',
   '1y',
   'custom',
@@ -429,27 +425,6 @@ export function resolvePeriodWindow(params: {
     };
   }
 
-  if (candidatePeriod === 'last_week') {
-    // Egypt calendar week: Saturday through Friday
-    const daysSinceSaturday = (egyptNow.getUTCDay() + 1) % 7;
-    const currentWeekStartMs = todayStartMs - daysSinceSaturday * DAY_MS;
-    const startMs = currentWeekStartMs - 7 * DAY_MS;
-    const lastDayMs = currentWeekStartMs - DAY_MS;
-    const startDateIso = new Date(startMs).toISOString();
-    return {
-      period: 'last_week',
-      startDateIso,
-      endDateIso: new Date(currentWeekStartMs).toISOString(),
-      prevStartDateIso: new Date(startMs - 7 * DAY_MS).toISOString(),
-      prevEndDateIso: startDateIso,
-      selectedDays: null,
-      selectedDayInts: null,
-      periodLabel: 'الأسبوع السابق',
-      periodSubtitle: `الأسبوع السابق (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(lastDayMs)})`,
-      comparisonLabel: 'مقارنة بالأسبوع الأسبق',
-    };
-  }
-
   if (candidatePeriod === '30d') {
     const startMs = todayStartMs - 29 * DAY_MS;
     const startDateIso = new Date(startMs).toISOString();
@@ -464,29 +439,6 @@ export function resolvePeriodWindow(params: {
       periodLabel: 'آخر 30 يوم',
       periodSubtitle: `آخر 30 يوم (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(todayStartMs)})`,
       comparisonLabel: 'مقارنة بـ 30 يوماً السابقة',
-    };
-  }
-
-  if (candidatePeriod === 'last_month') {
-    const y = egyptNow.getUTCFullYear();
-    const m = egyptNow.getUTCMonth();
-    const startMs = Date.UTC(y, m - 1, 1) - EGYPT_OFFSET_MS;
-    const endMs = Date.UTC(y, m, 1) - EGYPT_OFFSET_MS;
-    const prevStartMs = Date.UTC(y, m - 2, 1) - EGYPT_OFFSET_MS;
-    const startDateIso = new Date(startMs).toISOString();
-    const targetEgypt = toEgyptDate(new Date(startMs));
-    const monthTitle = `${ARABIC_MONTHS[targetEgypt.getUTCMonth()]} ${targetEgypt.getUTCFullYear()}`;
-    return {
-      period: 'last_month',
-      startDateIso,
-      endDateIso: new Date(endMs).toISOString(),
-      prevStartDateIso: new Date(prevStartMs).toISOString(),
-      prevEndDateIso: startDateIso,
-      selectedDays: null,
-      selectedDayInts: null,
-      periodLabel: 'الشهر السابق',
-      periodSubtitle: `الشهر السابق (${monthTitle})`,
-      comparisonLabel: 'مقارنة بالشهر الأسبق',
     };
   }
 
@@ -923,15 +875,9 @@ function buildBuckets(
     return { granularity: 'month', hasComparison: true, currentBuckets, prevBuckets };
   }
 
-  // 5. Multi-day bounded or rolling ranges: 7d, last_week, 30d, last_month, custom range
-  if (
-    period === '7d' ||
-    period === 'last_week' ||
-    period === '30d' ||
-    period === 'last_month' ||
-    period === 'custom'
-  ) {
-    const defaultDays = period === '7d' || period === 'last_week' ? 7 : 30;
+  // 5. Multi-day bounded or rolling ranges: 7d, 30d, custom range
+  if (period === '7d' || period === '30d' || period === 'custom') {
+    const defaultDays = period === '7d' ? 7 : 30;
     const startMs = boundedStartMs ?? todayStartMs - (defaultDays - 1) * DAY_MS;
     const endMs = boundedEndMs ?? nowMs + 1;
     const lastDayStartMs = boundedEndMs
@@ -1238,11 +1184,7 @@ export function buildAdminChartsData(params: {
       const t = new Date(order.created_at).getTime();
       let idx = findBucketIndex(prevBuckets, t);
       if (idx === -1 && prevBuckets.length > 0) {
-        if (t < prevBuckets[0].startMs) {
-          idx = 0;
-        } else if (period !== 'last_month') {
-          idx = prevBuckets.length - 1;
-        }
+        idx = t < prevBuckets[0].startMs ? 0 : prevBuckets.length - 1;
       }
       if (idx < 0) return;
 
