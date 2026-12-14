@@ -1,6 +1,29 @@
 import { governorates as defaultGovernorates } from '@/data/governorates';
 
-export type AnalyticsPeriod = 'all' | 'today' | '7d' | '30d' | '90d' | '1y';
+export type AnalyticsPeriod =
+  | 'all'
+  | 'today'
+  | 'yesterday'
+  | '7d'
+  | 'last_week'
+  | '30d'
+  | 'last_month'
+  | '90d'
+  | '1y'
+  | 'custom';
+
+export interface ResolvedPeriodWindow {
+  period: AnalyticsPeriod;
+  startDateIso: string | null;
+  endDateIso: string | null;
+  prevStartDateIso: string | null;
+  prevEndDateIso: string | null;
+  selectedDays: string[] | null;
+  selectedDayInts: Set<number> | null;
+  periodLabel: string;
+  periodSubtitle: string;
+  comparisonLabel: string;
+}
 
 export interface OrderItemRecord {
   quantity: number | null;
@@ -96,6 +119,11 @@ export interface AdminChartsData {
   hasComparison: boolean;
   granularity: 'hour' | 'day' | 'week' | 'month';
   visitsSupportsGranularity: boolean;
+  visitsComparisonLabels?: {
+    note: string;
+    currentLabel: string;
+    previousLabel: string;
+  };
   timeSeries: TimeSeriesPoint[];
   funnel: {
     overallConversionRate: number;
@@ -119,7 +147,7 @@ export interface AdminChartsData {
 const EGYPT_OFFSET_MS = 2 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const ARABIC_MONTHS = [
+export const ARABIC_MONTHS = [
   'يناير',
   'فبراير',
   'مارس',
@@ -134,6 +162,16 @@ const ARABIC_MONTHS = [
   'ديسمبر',
 ];
 
+const ARABIC_WEEKDAYS = [
+  'الأحد',
+  'الإثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+  'السبت',
+];
+
 export function toEgyptDate(date: Date): Date {
   return new Date(date.getTime() + EGYPT_OFFSET_MS);
 }
@@ -144,6 +182,363 @@ export function toEgyptDateInt(date: Date): number {
   const m = String(egypt.getUTCMonth() + 1).padStart(2, '0');
   const d = String(egypt.getUTCDate()).padStart(2, '0');
   return parseInt(`${y}${m}${d}`, 10);
+}
+
+export function formatUtcMsToYmd(utcMs: number): string {
+  const egypt = toEgyptDate(new Date(utcMs));
+  const y = egypt.getUTCFullYear();
+  const m = String(egypt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(egypt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseYmdToEgyptMidnightUtcMs(ymd: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const y = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const d = parseInt(match[3], 10);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt.getTime() - EGYPT_OFFSET_MS;
+}
+
+export function ymdToDateInt(ymd: string): number {
+  return parseInt(ymd.replaceAll('-', ''), 10);
+}
+
+export function formatDateArabicShort(utcMs: number): string {
+  const egypt = toEgyptDate(new Date(utcMs));
+  const day = egypt.getUTCDate();
+  const month = ARABIC_MONTHS[egypt.getUTCMonth()];
+  return `${day} ${month}`;
+}
+
+export function formatDateArabicWithYear(utcMs: number): string {
+  const egypt = toEgyptDate(new Date(utcMs));
+  const day = egypt.getUTCDate();
+  const month = ARABIC_MONTHS[egypt.getUTCMonth()];
+  const year = egypt.getUTCFullYear();
+  return `${day} ${month} ${year}`;
+}
+
+export function formatDateArabicFull(utcMs: number): string {
+  const egypt = toEgyptDate(new Date(utcMs));
+  const weekday = ARABIC_WEEKDAYS[egypt.getUTCDay()];
+  return `${weekday}، ${formatDateArabicWithYear(utcMs)}`;
+}
+
+const VALID_PRESET_PERIODS = new Set<AnalyticsPeriod>([
+  'all',
+  'today',
+  'yesterday',
+  '7d',
+  'last_week',
+  '30d',
+  'last_month',
+  '90d',
+  '1y',
+  'custom',
+]);
+
+export function resolvePeriodWindow(params: {
+  period?: string;
+  from?: string;
+  to?: string;
+  days?: string;
+  now?: Date;
+}): ResolvedPeriodWindow {
+  const now = params.now ?? new Date();
+  const egyptNow = toEgyptDate(now);
+  const todayStartMs =
+    Date.UTC(egyptNow.getUTCFullYear(), egyptNow.getUTCMonth(), egyptNow.getUTCDate(), 0, 0, 0, 0) -
+    EGYPT_OFFSET_MS;
+
+  const rawPeriod = (params.period || 'all').trim();
+  const candidatePeriod: AnalyticsPeriod = VALID_PRESET_PERIODS.has(rawPeriod as AnalyticsPeriod)
+    ? (rawPeriod as AnalyticsPeriod)
+    : 'all';
+
+  if (candidatePeriod === 'custom') {
+    // 1. Check discrete days list (?period=custom&days=2026-12-01,2026-12-05)
+    if (params.days && params.days.trim()) {
+      const seen = new Set<string>();
+      params.days
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((s) => {
+          if (parseYmdToEgyptMidnightUtcMs(s) !== null) {
+            seen.add(s);
+          }
+        });
+
+      const validDays = Array.from(seen).sort((a, b) => a.localeCompare(b)).slice(0, 366);
+      if (validDays.length === 1) {
+        const dayMs = parseYmdToEgyptMidnightUtcMs(validDays[0])!;
+        const startDateIso = new Date(dayMs).toISOString();
+        const endDateIso = new Date(dayMs + DAY_MS).toISOString();
+        const prevStartDateIso = new Date(dayMs - DAY_MS).toISOString();
+        return {
+          period: 'custom',
+          startDateIso,
+          endDateIso,
+          prevStartDateIso,
+          prevEndDateIso: startDateIso,
+          selectedDays: null,
+          selectedDayInts: null,
+          periodLabel: formatDateArabicWithYear(dayMs),
+          periodSubtitle: `اليوم المحدد: ${formatDateArabicFull(dayMs)}`,
+          comparisonLabel: 'مقارنة باليوم السابق',
+        };
+      }
+
+      if (validDays.length >= 2) {
+        const firstMs = parseYmdToEgyptMidnightUtcMs(validDays[0])!;
+        const lastMs = parseYmdToEgyptMidnightUtcMs(validDays[validDays.length - 1])!;
+        const selectedDayInts = new Set(validDays.map(ymdToDateInt));
+        const previewDates =
+          validDays.length <= 4
+            ? validDays
+                .map((d) => formatDateArabicShort(parseYmdToEgyptMidnightUtcMs(d)!))
+                .join('، ')
+            : `${formatDateArabicShort(firstMs)} ... ${formatDateArabicWithYear(lastMs)}`;
+
+        return {
+          period: 'custom',
+          startDateIso: new Date(firstMs).toISOString(),
+          endDateIso: new Date(lastMs + DAY_MS).toISOString(),
+          prevStartDateIso: null,
+          prevEndDateIso: null,
+          selectedDays: validDays,
+          selectedDayInts,
+          periodLabel: `${validDays.length} أيام محددة`,
+          periodSubtitle: `أيام محددة (${validDays.length}): ${previewDates}`,
+          comparisonLabel: '',
+        };
+      }
+    }
+
+    // 2. Check range (?period=custom&from=YYYY-MM-DD&to=YYYY-MM-DD)
+    const fromMs = params.from ? parseYmdToEgyptMidnightUtcMs(params.from) : null;
+    const toMs = params.to ? parseYmdToEgyptMidnightUtcMs(params.to) : null;
+    if (fromMs !== null || toMs !== null) {
+      const a = fromMs ?? toMs!;
+      const b = toMs ?? fromMs!;
+      const startMs = Math.min(a, b);
+      const lastMs = Math.max(a, b);
+      const endMs = lastMs + DAY_MS;
+      const spanDays = Math.round((lastMs - startMs) / DAY_MS) + 1;
+      const prevStartMs = startMs - spanDays * DAY_MS;
+      const startDateIso = new Date(startMs).toISOString();
+
+      if (spanDays === 1) {
+        return {
+          period: 'custom',
+          startDateIso,
+          endDateIso: new Date(endMs).toISOString(),
+          prevStartDateIso: new Date(prevStartMs).toISOString(),
+          prevEndDateIso: startDateIso,
+          selectedDays: null,
+          selectedDayInts: null,
+          periodLabel: formatDateArabicWithYear(startMs),
+          periodSubtitle: `اليوم المحدد: ${formatDateArabicFull(startMs)}`,
+          comparisonLabel: 'مقارنة باليوم السابق',
+        };
+      }
+
+      return {
+        period: 'custom',
+        startDateIso,
+        endDateIso: new Date(endMs).toISOString(),
+        prevStartDateIso: new Date(prevStartMs).toISOString(),
+        prevEndDateIso: startDateIso,
+        selectedDays: null,
+        selectedDayInts: null,
+        periodLabel: `${formatDateArabicShort(startMs)} - ${formatDateArabicShort(lastMs)}`,
+        periodSubtitle: `من ${formatDateArabicWithYear(startMs)} إلى ${formatDateArabicWithYear(lastMs)} (${spanDays} يوم)`,
+        comparisonLabel: `مقارنة بـ ${spanDays} أيام السابقة`,
+      };
+    }
+
+    // Fallback to 'all' if custom params were missing/invalid
+    return {
+      period: 'all',
+      startDateIso: null,
+      endDateIso: null,
+      prevStartDateIso: null,
+      prevEndDateIso: null,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'كل الأوقات',
+      periodSubtitle: 'مقارنة الأداء والنمو عبر كامل تاريخ المتجر',
+      comparisonLabel: '',
+    };
+  }
+
+  if (candidatePeriod === 'today') {
+    const startDateIso = new Date(todayStartMs).toISOString();
+    return {
+      period: 'today',
+      startDateIso,
+      endDateIso: null,
+      prevStartDateIso: new Date(todayStartMs - DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'اليوم',
+      periodSubtitle: `اليوم (${formatDateArabicFull(todayStartMs)})`,
+      comparisonLabel: 'مقارنة بالأمس',
+    };
+  }
+
+  if (candidatePeriod === 'yesterday') {
+    const startMs = todayStartMs - DAY_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    return {
+      period: 'yesterday',
+      startDateIso,
+      endDateIso: new Date(todayStartMs).toISOString(),
+      prevStartDateIso: new Date(startMs - DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'أمس',
+      periodSubtitle: `أمس (${formatDateArabicFull(startMs)})`,
+      comparisonLabel: 'مقارنة بأول أمس',
+    };
+  }
+
+  if (candidatePeriod === '7d') {
+    const startMs = todayStartMs - 6 * DAY_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    return {
+      period: '7d',
+      startDateIso,
+      endDateIso: null,
+      prevStartDateIso: new Date(todayStartMs - 13 * DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'آخر 7 أيام',
+      periodSubtitle: `آخر 7 أيام (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(todayStartMs)})`,
+      comparisonLabel: 'مقارنة بـ 7 أيام السابقة',
+    };
+  }
+
+  if (candidatePeriod === 'last_week') {
+    // Egypt calendar week: Saturday through Friday
+    const daysSinceSaturday = (egyptNow.getUTCDay() + 1) % 7;
+    const currentWeekStartMs = todayStartMs - daysSinceSaturday * DAY_MS;
+    const startMs = currentWeekStartMs - 7 * DAY_MS;
+    const lastDayMs = currentWeekStartMs - DAY_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    return {
+      period: 'last_week',
+      startDateIso,
+      endDateIso: new Date(currentWeekStartMs).toISOString(),
+      prevStartDateIso: new Date(startMs - 7 * DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'الأسبوع السابق',
+      periodSubtitle: `الأسبوع السابق (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(lastDayMs)})`,
+      comparisonLabel: 'مقارنة بالأسبوع الأسبق',
+    };
+  }
+
+  if (candidatePeriod === '30d') {
+    const startMs = todayStartMs - 29 * DAY_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    return {
+      period: '30d',
+      startDateIso,
+      endDateIso: null,
+      prevStartDateIso: new Date(todayStartMs - 59 * DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'آخر 30 يوم',
+      periodSubtitle: `آخر 30 يوم (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(todayStartMs)})`,
+      comparisonLabel: 'مقارنة بـ 30 يوماً السابقة',
+    };
+  }
+
+  if (candidatePeriod === 'last_month') {
+    const y = egyptNow.getUTCFullYear();
+    const m = egyptNow.getUTCMonth();
+    const startMs = Date.UTC(y, m - 1, 1) - EGYPT_OFFSET_MS;
+    const endMs = Date.UTC(y, m, 1) - EGYPT_OFFSET_MS;
+    const prevStartMs = Date.UTC(y, m - 2, 1) - EGYPT_OFFSET_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    const targetEgypt = toEgyptDate(new Date(startMs));
+    const monthTitle = `${ARABIC_MONTHS[targetEgypt.getUTCMonth()]} ${targetEgypt.getUTCFullYear()}`;
+    return {
+      period: 'last_month',
+      startDateIso,
+      endDateIso: new Date(endMs).toISOString(),
+      prevStartDateIso: new Date(prevStartMs).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'الشهر السابق',
+      periodSubtitle: `الشهر السابق (${monthTitle})`,
+      comparisonLabel: 'مقارنة بالشهر الأسبق',
+    };
+  }
+
+  if (candidatePeriod === '90d') {
+    const startMs = todayStartMs - 89 * DAY_MS;
+    const startDateIso = new Date(startMs).toISOString();
+    return {
+      period: '90d',
+      startDateIso,
+      endDateIso: null,
+      prevStartDateIso: new Date(todayStartMs - 179 * DAY_MS).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'آخر 90 يوم',
+      periodSubtitle: `آخر 90 يوم (${formatDateArabicShort(startMs)} - ${formatDateArabicWithYear(todayStartMs)})`,
+      comparisonLabel: 'مقارنة بـ 90 يوماً السابقة',
+    };
+  }
+
+  if (candidatePeriod === '1y') {
+    const start1yMs =
+      Date.UTC(egyptNow.getUTCFullYear(), egyptNow.getUTCMonth() - 11, 1) - EGYPT_OFFSET_MS;
+    const prevStart1yMs =
+      Date.UTC(egyptNow.getUTCFullYear() - 1, egyptNow.getUTCMonth() - 11, 1) - EGYPT_OFFSET_MS;
+    const startDateIso = new Date(start1yMs).toISOString();
+    return {
+      period: '1y',
+      startDateIso,
+      endDateIso: null,
+      prevStartDateIso: new Date(prevStart1yMs).toISOString(),
+      prevEndDateIso: startDateIso,
+      selectedDays: null,
+      selectedDayInts: null,
+      periodLabel: 'آخر سنة',
+      periodSubtitle: `آخر 12 شهراً (${formatDateArabicWithYear(start1yMs)} - ${formatDateArabicWithYear(todayStartMs)})`,
+      comparisonLabel: 'مقارنة بالسنة السابقة',
+    };
+  }
+
+  return {
+    period: 'all',
+    startDateIso: null,
+    endDateIso: null,
+    prevStartDateIso: null,
+    prevEndDateIso: null,
+    selectedDays: null,
+    selectedDayInts: null,
+    periodLabel: 'كل الأوقات',
+    periodSubtitle: 'مقارنة الأداء والنمو عبر كامل تاريخ المتجر',
+    comparisonLabel: '',
+  };
 }
 
 function getEgyptDayStartUtcMs(date: Date): number {
@@ -319,20 +714,92 @@ function buildBuckets(
   period: AnalyticsPeriod,
   now: Date,
   startDateIso: string | null,
+  endDateIso: string | null,
   prevStartDateIso: string | null,
+  prevEndDateIso: string | null,
+  selectedDays: string[] | null,
   currentOrders: OrderRecord[],
   dailyMetrics: StoreMetricRow[]
 ): {
   granularity: 'hour' | 'day' | 'week' | 'month';
   hasComparison: boolean;
+  visitsComparisonLabels?: {
+    note: string;
+    currentLabel: string;
+    previousLabel: string;
+  };
   currentBuckets: BucketMeta[];
   prevBuckets: BucketMeta[];
 } {
   const nowMs = now.getTime();
   const todayStartMs = getEgyptDayStartUtcMs(now);
 
-  if (period === 'today') {
-    const yesterdayStartMs = todayStartMs - DAY_MS;
+  // 1. Discrete non-contiguous custom days (?period=custom&days=...)
+  if (period === 'custom' && selectedDays && selectedDays.length > 1) {
+    if (selectedDays.length <= 45) {
+      const step = selectedDays.length <= 10 ? 1 : selectedDays.length <= 24 ? 3 : 5;
+      const currentBuckets: BucketMeta[] = [];
+      selectedDays.forEach((ymd, i) => {
+        const bStart = parseYmdToEgyptMidnightUtcMs(ymd);
+        if (bStart === null) return;
+        const showLabel = i % step === 0 || i === selectedDays.length - 1;
+        currentBuckets.push({
+          key: `d-${ymdToDateInt(ymd)}`,
+          label: showLabel ? formatDayShort(bStart) : '',
+          fullLabel: formatDateArabicWithYear(bStart),
+          startMs: bStart,
+          endMs: bStart + DAY_MS,
+        });
+      });
+      return { granularity: 'day', hasComparison: false, currentBuckets, prevBuckets: [] };
+    }
+
+    // > 45 discrete days: group into unique months present in selection
+    const monthKeys = new Set<number>();
+    selectedDays.forEach((ymd) => {
+      const ms = parseYmdToEgyptMidnightUtcMs(ymd);
+      if (ms === null) return;
+      const e = toEgyptDate(new Date(ms));
+      monthKeys.add(e.getUTCFullYear() * 12 + e.getUTCMonth());
+    });
+    const sortedMonths = Array.from(monthKeys).sort((a, b) => a - b);
+    const currentBuckets: BucketMeta[] = sortedMonths.map((mTotal) => {
+      const y = Math.floor(mTotal / 12);
+      const m = mTotal % 12;
+      const bStart = Date.UTC(y, m, 1) - EGYPT_OFFSET_MS;
+      const bEnd = Date.UTC(y, m + 1, 1) - EGYPT_OFFSET_MS;
+      return {
+        key: `m-${y}-${m + 1}`,
+        label: ARABIC_MONTHS[m],
+        fullLabel: formatMonthLabel(y, m),
+        startMs: bStart,
+        endMs: bEnd,
+      };
+    });
+    return { granularity: 'month', hasComparison: false, currentBuckets, prevBuckets: [] };
+  }
+
+  // Compute spanDays when startDateIso and endDateIso are both bounded
+  const boundedStartMs = startDateIso ? getEgyptDayStartUtcMs(new Date(startDateIso)) : null;
+  const boundedEndMs = endDateIso ? new Date(endDateIso).getTime() : null;
+  const boundedSpanDays =
+    boundedStartMs !== null && boundedEndMs !== null
+      ? Math.max(1, Math.round((getEgyptDayStartUtcMs(new Date(boundedEndMs - 1)) - boundedStartMs) / DAY_MS) + 1)
+      : null;
+
+  // 2. Single-day periods: today, yesterday, or custom single day
+  const isSingleDayCustom = period === 'custom' && boundedSpanDays === 1;
+  if (period === 'today' || period === 'yesterday' || isSingleDayCustom) {
+    const dayStartMs = period === 'today' ? todayStartMs : boundedStartMs ?? todayStartMs;
+    const prevDayStartMs = prevStartDateIso
+      ? getEgyptDayStartUtcMs(new Date(prevStartDateIso))
+      : dayStartMs - DAY_MS;
+
+    const currentPrefix =
+      period === 'today' ? 'اليوم' : period === 'yesterday' ? 'أمس' : formatDayShort(dayStartMs);
+    const prevPrefix =
+      period === 'today' ? 'أمس' : period === 'yesterday' ? 'أول أمس' : formatDayShort(prevDayStartMs);
+
     const currentBuckets: BucketMeta[] = [];
     const prevBuckets: BucketMeta[] = [];
 
@@ -341,90 +808,83 @@ function buildBuckets(
       currentBuckets.push({
         key: `h-${h}`,
         label: h % 4 === 0 ? hourLabel : '',
-        fullLabel: `اليوم ${hourLabel}`,
-        startMs: todayStartMs + h * 3600_000,
-        endMs: todayStartMs + (h + 1) * 3600_000,
+        fullLabel: `${currentPrefix} ${hourLabel}`,
+        startMs: dayStartMs + h * 3600_000,
+        endMs: dayStartMs + (h + 1) * 3600_000,
       });
       prevBuckets.push({
         key: `ph-${h}`,
         label: hourLabel,
-        fullLabel: `أمس ${hourLabel}`,
-        startMs: yesterdayStartMs + h * 3600_000,
-        endMs: yesterdayStartMs + (h + 1) * 3600_000,
+        fullLabel: `${prevPrefix} ${hourLabel}`,
+        startMs: prevDayStartMs + h * 3600_000,
+        endMs: prevDayStartMs + (h + 1) * 3600_000,
       });
     }
-    return { granularity: 'hour', hasComparison: true, currentBuckets, prevBuckets };
+
+    const visitsComparisonLabels =
+      period === 'today'
+        ? {
+            note: 'ملاحظة: عداد الزيارات يسجل إجماليات يومية فقط (بدون تفصيل بالساعة). مقارنة اليوم بأمس:',
+            currentLabel: 'زيارات اليوم',
+            previousLabel: 'زيارات أمس',
+          }
+        : period === 'yesterday'
+          ? {
+              note: 'ملاحظة: عداد الزيارات يسجل إجماليات يومية فقط (بدون تفصيل بالساعة). مقارنة أمس بأول أمس:',
+              currentLabel: 'زيارات أمس',
+              previousLabel: 'زيارات أول أمس',
+            }
+          : {
+              note: `ملاحظة: عداد الزيارات يسجل إجماليات يومية فقط (بدون تفصيل بالساعة). مقارنة ${formatDateArabicWithYear(dayStartMs)} باليوم السابق:`,
+              currentLabel: `زيارات ${formatDayShort(dayStartMs)}`,
+              previousLabel: `زيارات ${formatDayShort(prevDayStartMs)}`,
+            };
+
+    return {
+      granularity: 'hour',
+      hasComparison: true,
+      visitsComparisonLabels,
+      currentBuckets,
+      prevBuckets,
+    };
   }
 
-  if (period === '7d' || period === '30d' || period === '90d') {
-    const daysCount = period === '7d' ? 7 : period === '30d' ? 30 : 90;
-    const startMs = startDateIso ? getEgyptDayStartUtcMs(new Date(startDateIso)) : todayStartMs - (daysCount - 1) * DAY_MS;
-    const totalCurrentDays = Math.max(daysCount, Math.round((todayStartMs - startMs) / DAY_MS) + 1);
-
-    if (period === '90d') {
-      // Group 90d into weekly buckets (~13 weeks) for clean visualization
-      const weekCount = Math.ceil(totalCurrentDays / 7);
-      const currentStartMs = todayStartMs - (weekCount * 7 - 1) * DAY_MS;
-      const prevStartMs = prevStartDateIso
-        ? getEgyptDayStartUtcMs(new Date(prevStartDateIso))
-        : currentStartMs - weekCount * 7 * DAY_MS;
-
-      const currentBuckets: BucketMeta[] = [];
-      const prevBuckets: BucketMeta[] = [];
-      for (let i = 0; i < weekCount; i++) {
-        const bStart = currentStartMs + i * 7 * DAY_MS;
-        const bEnd = i === weekCount - 1 ? nowMs + 1 : bStart + 7 * DAY_MS;
-        const pStart = prevStartMs + i * 7 * DAY_MS;
-        const pEnd = pStart + 7 * DAY_MS;
-        currentBuckets.push({
-          key: `w-${i}`,
-          label: formatDayShort(bStart),
-          fullLabel: `${formatDayShort(bStart)} - ${formatDayShort(Math.min(bEnd - 1, todayStartMs))}`,
-          startMs: bStart,
-          endMs: bEnd,
-        });
-        prevBuckets.push({
-          key: `pw-${i}`,
-          label: formatDayShort(pStart),
-          fullLabel: `${formatDayShort(pStart)} - ${formatDayShort(pEnd - 1)}`,
-          startMs: pStart,
-          endMs: pEnd,
-        });
-      }
-      return { granularity: 'week', hasComparison: true, currentBuckets, prevBuckets };
-    }
+  // 3. 90d rolling weekly buckets (preserve existing behavior)
+  if (period === '90d') {
+    const startMs = boundedStartMs ?? todayStartMs - 89 * DAY_MS;
+    const totalCurrentDays = Math.max(90, Math.round((todayStartMs - startMs) / DAY_MS) + 1);
+    const weekCount = Math.ceil(totalCurrentDays / 7);
+    const currentStartMs = todayStartMs - (weekCount * 7 - 1) * DAY_MS;
+    const prevStartMs = prevStartDateIso
+      ? getEgyptDayStartUtcMs(new Date(prevStartDateIso))
+      : currentStartMs - weekCount * 7 * DAY_MS;
 
     const currentBuckets: BucketMeta[] = [];
     const prevBuckets: BucketMeta[] = [];
-    const prevBaseMs = prevStartDateIso
-      ? getEgyptDayStartUtcMs(new Date(prevStartDateIso))
-      : startMs - totalCurrentDays * DAY_MS;
-
-    for (let i = 0; i < totalCurrentDays; i++) {
-      const bStart = startMs + i * DAY_MS;
-      const bEnd = i === totalCurrentDays - 1 ? nowMs + 1 : bStart + DAY_MS;
-      const pStart = prevBaseMs + i * DAY_MS;
-      const pEnd = pStart + DAY_MS;
-      const showLabel = period === '7d' || i % 5 === 0 || i === totalCurrentDays - 1;
+    for (let i = 0; i < weekCount; i++) {
+      const bStart = currentStartMs + i * 7 * DAY_MS;
+      const bEnd = i === weekCount - 1 ? nowMs + 1 : bStart + 7 * DAY_MS;
+      const pStart = prevStartMs + i * 7 * DAY_MS;
+      const pEnd = pStart + 7 * DAY_MS;
       currentBuckets.push({
-        key: `d-${toEgyptDateInt(new Date(bStart))}`,
-        label: showLabel ? formatDayShort(bStart) : '',
-        fullLabel: formatDayShort(bStart),
+        key: `w-${i}`,
+        label: formatDayShort(bStart),
+        fullLabel: `${formatDayShort(bStart)} - ${formatDayShort(Math.min(bEnd - 1, todayStartMs))}`,
         startMs: bStart,
         endMs: bEnd,
       });
       prevBuckets.push({
-        key: `pd-${toEgyptDateInt(new Date(pStart))}`,
+        key: `pw-${i}`,
         label: formatDayShort(pStart),
-        fullLabel: formatDayShort(pStart),
+        fullLabel: `${formatDayShort(pStart)} - ${formatDayShort(pEnd - 1)}`,
         startMs: pStart,
         endMs: pEnd,
       });
     }
-
-    return { granularity: 'day', hasComparison: true, currentBuckets, prevBuckets };
+    return { granularity: 'week', hasComparison: true, currentBuckets, prevBuckets };
   }
 
+  // 4. 1y rolling 12 months (preserve existing behavior)
   if (period === '1y') {
     const egyptNow = toEgyptDate(now);
     const currentYear = egyptNow.getUTCFullYear();
@@ -463,7 +923,134 @@ function buildBuckets(
     return { granularity: 'month', hasComparison: true, currentBuckets, prevBuckets };
   }
 
-  // 'all' period: find earliest timestamp from orders or daily metrics
+  // 5. Multi-day bounded or rolling ranges: 7d, last_week, 30d, last_month, custom range
+  if (
+    period === '7d' ||
+    period === 'last_week' ||
+    period === '30d' ||
+    period === 'last_month' ||
+    period === 'custom'
+  ) {
+    const defaultDays = period === '7d' || period === 'last_week' ? 7 : 30;
+    const startMs = boundedStartMs ?? todayStartMs - (defaultDays - 1) * DAY_MS;
+    const endMs = boundedEndMs ?? nowMs + 1;
+    const lastDayStartMs = boundedEndMs
+      ? getEgyptDayStartUtcMs(new Date(boundedEndMs - 1))
+      : todayStartMs;
+    const totalCurrentDays = Math.max(1, Math.round((lastDayStartMs - startMs) / DAY_MS) + 1);
+    const prevStartMs = prevStartDateIso
+      ? getEgyptDayStartUtcMs(new Date(prevStartDateIso))
+      : startMs - totalCurrentDays * DAY_MS;
+    const prevEndMs = prevEndDateIso ? new Date(prevEndDateIso).getTime() : startMs;
+
+    if (totalCurrentDays <= 45) {
+      const step = totalCurrentDays <= 10 ? 1 : totalCurrentDays <= 24 ? 3 : 5;
+      const currentBuckets: BucketMeta[] = [];
+      const prevBuckets: BucketMeta[] = [];
+
+      for (let i = 0; i < totalCurrentDays; i++) {
+        const bStart = startMs + i * DAY_MS;
+        const bEnd = i === totalCurrentDays - 1 ? endMs : bStart + DAY_MS;
+        const pStartRaw = prevStartMs + i * DAY_MS;
+        const pStart = Math.min(pStartRaw, prevEndMs);
+        const pEnd = Math.min(pStartRaw + DAY_MS, prevEndMs);
+        const showLabel = i % step === 0 || i === totalCurrentDays - 1;
+
+        currentBuckets.push({
+          key: `d-${toEgyptDateInt(new Date(bStart))}`,
+          label: showLabel ? formatDayShort(bStart) : '',
+          fullLabel: formatDayShort(bStart),
+          startMs: bStart,
+          endMs: bEnd,
+        });
+        prevBuckets.push({
+          key: pStart < pEnd ? `pd-${toEgyptDateInt(new Date(pStart))}` : `pd-empty-${i}`,
+          label: pStart < pEnd ? formatDayShort(pStart) : '',
+          fullLabel: pStart < pEnd ? formatDayShort(pStart) : '',
+          startMs: pStart,
+          endMs: pEnd,
+        });
+      }
+      return { granularity: 'day', hasComparison: true, currentBuckets, prevBuckets };
+    }
+
+    if (totalCurrentDays <= 180) {
+      const weekCount = Math.ceil(totalCurrentDays / 7);
+      const currentBuckets: BucketMeta[] = [];
+      const prevBuckets: BucketMeta[] = [];
+      for (let i = 0; i < weekCount; i++) {
+        const bStart = startMs + i * 7 * DAY_MS;
+        const bEnd = i === weekCount - 1 ? endMs : Math.min(endMs, bStart + 7 * DAY_MS);
+        const pStartRaw = prevStartMs + i * 7 * DAY_MS;
+        const pStart = Math.min(pStartRaw, prevEndMs);
+        const pEnd = i === weekCount - 1 ? prevEndMs : Math.min(prevEndMs, pStartRaw + 7 * DAY_MS);
+        const showLabel = weekCount <= 14 || i % 2 === 0 || i === weekCount - 1;
+
+        currentBuckets.push({
+          key: `w-${i}`,
+          label: showLabel ? formatDayShort(bStart) : '',
+          fullLabel: `${formatDayShort(bStart)} - ${formatDayShort(Math.max(bStart, bEnd - 1))}`,
+          startMs: bStart,
+          endMs: bEnd,
+        });
+        prevBuckets.push({
+          key: `pw-${i}`,
+          label: pStart < pEnd ? formatDayShort(pStart) : '',
+          fullLabel:
+            pStart < pEnd
+              ? `${formatDayShort(pStart)} - ${formatDayShort(Math.max(pStart, pEnd - 1))}`
+              : '',
+          startMs: pStart,
+          endMs: pEnd,
+        });
+      }
+      return { granularity: 'week', hasComparison: true, currentBuckets, prevBuckets };
+    }
+
+    // > 180 days custom range: monthly buckets
+    const egyptStart = toEgyptDate(new Date(startMs));
+    const egyptEnd = toEgyptDate(new Date(lastDayStartMs));
+    const startMonthTotal = egyptStart.getUTCFullYear() * 12 + egyptStart.getUTCMonth();
+    const endMonthTotal = egyptEnd.getUTCFullYear() * 12 + egyptEnd.getUTCMonth();
+    const currentBuckets: BucketMeta[] = [];
+
+    for (let mTotal = startMonthTotal; mTotal <= endMonthTotal; mTotal++) {
+      const y = Math.floor(mTotal / 12);
+      const m = mTotal % 12;
+      const rawStart = Date.UTC(y, m, 1) - EGYPT_OFFSET_MS;
+      const rawEnd = Date.UTC(y, m + 1, 1) - EGYPT_OFFSET_MS;
+      const bStart = mTotal === startMonthTotal ? startMs : rawStart;
+      const bEnd = mTotal === endMonthTotal ? endMs : rawEnd;
+      currentBuckets.push({
+        key: `m-${y}-${m + 1}`,
+        label: ARABIC_MONTHS[m],
+        fullLabel: formatMonthLabel(y, m),
+        startMs: bStart,
+        endMs: bEnd,
+      });
+    }
+
+    const prevBuckets: BucketMeta[] = [];
+    let cursor = prevStartMs;
+    currentBuckets.forEach((cb, i) => {
+      const dur = Math.max(0, cb.endMs - cb.startMs);
+      const pStart = Math.min(cursor, prevEndMs);
+      const pEnd =
+        i === currentBuckets.length - 1 ? prevEndMs : Math.min(prevEndMs, cursor + dur);
+      cursor = pEnd;
+      prevBuckets.push({
+        key: `pm-${i}`,
+        label: pStart < pEnd ? formatDayShort(pStart) : '',
+        fullLabel: pStart < pEnd ? formatMonthLabel(toEgyptDate(new Date(pStart)).getUTCFullYear(), toEgyptDate(new Date(pStart)).getUTCMonth()) : '',
+        startMs: pStart,
+        endMs: pEnd,
+      });
+    });
+
+    return { granularity: 'month', hasComparison: true, currentBuckets, prevBuckets };
+  }
+
+  // 6. 'all' period: find earliest timestamp from orders or daily metrics
   let earliestMs = todayStartMs - 13 * DAY_MS;
   currentOrders.forEach((o) => {
     const t = new Date(o.created_at).getTime();
@@ -552,7 +1139,10 @@ export function buildAdminChartsData(params: {
   period: AnalyticsPeriod;
   now: Date;
   startDateIso: string | null;
+  endDateIso?: string | null;
   prevStartDateIso: string | null;
+  prevEndDateIso?: string | null;
+  selectedDays?: string[] | null;
   currentOrders: OrderRecord[];
   previousOrders: OrderRecord[];
   metricsRows: StoreMetricRow[];
@@ -565,7 +1155,10 @@ export function buildAdminChartsData(params: {
     period,
     now,
     startDateIso,
+    endDateIso = null,
     prevStartDateIso,
+    prevEndDateIso = null,
+    selectedDays = null,
     currentOrders,
     previousOrders,
     metricsRows,
@@ -576,11 +1169,20 @@ export function buildAdminChartsData(params: {
   } = params;
 
   const dailyMetrics = metricsRows.filter((r) => r.id > 10);
-  const { granularity, hasComparison, currentBuckets, prevBuckets } = buildBuckets(
+  const {
+    granularity,
+    hasComparison,
+    visitsComparisonLabels,
+    currentBuckets,
+    prevBuckets,
+  } = buildBuckets(
     period,
     now,
     startDateIso,
+    endDateIso,
     prevStartDateIso,
+    prevEndDateIso,
+    selectedDays,
     currentOrders,
     dailyMetrics
   );
@@ -636,7 +1238,11 @@ export function buildAdminChartsData(params: {
       const t = new Date(order.created_at).getTime();
       let idx = findBucketIndex(prevBuckets, t);
       if (idx === -1 && prevBuckets.length > 0) {
-        idx = t < prevBuckets[0].startMs ? 0 : prevBuckets.length - 1;
+        if (t < prevBuckets[0].startMs) {
+          idx = 0;
+        } else if (period !== 'last_month') {
+          idx = prevBuckets.length - 1;
+        }
       }
       if (idx < 0) return;
 
@@ -658,17 +1264,24 @@ export function buildAdminChartsData(params: {
 
   // Aggregate store_metrics into daily/weekly/monthly buckets (visits only have daily granularity)
   const visitsSupportsGranularity = granularity !== 'hour';
+  const selectedDayIntsSet =
+    period === 'custom' && selectedDays && selectedDays.length > 1
+      ? new Set(selectedDays.map(ymdToDateInt))
+      : null;
+
   if (visitsSupportsGranularity) {
     dailyMetrics.forEach((row) => {
       const type = row.id % 10;
       const dInt = Math.floor(row.id / 10);
       const dayUtcMs = parseDateIntToUtcMs(dInt) + 12 * 3600_000; // Noon Egypt time to avoid edge boundaries
 
-      const cIdx = findBucketIndex(currentBuckets, dayUtcMs);
-      if (cIdx >= 0) {
-        if (type === 1) series[cIdx].visits += row.total_visits;
-        else if (type === 2) series[cIdx].addToCart += row.total_visits;
-        else if (type === 3) series[cIdx].initiateCheckout += row.total_visits;
+      if (!selectedDayIntsSet || selectedDayIntsSet.has(dInt)) {
+        const cIdx = findBucketIndex(currentBuckets, dayUtcMs);
+        if (cIdx >= 0) {
+          if (type === 1) series[cIdx].visits += row.total_visits;
+          else if (type === 2) series[cIdx].addToCart += row.total_visits;
+          else if (type === 3) series[cIdx].initiateCheckout += row.total_visits;
+        }
       }
 
       if (hasComparison && prevBuckets.length === series.length) {
@@ -895,6 +1508,7 @@ export function buildAdminChartsData(params: {
     hasComparison,
     granularity,
     visitsSupportsGranularity,
+    visitsComparisonLabels,
     timeSeries: series,
     funnel: {
       overallConversionRate,

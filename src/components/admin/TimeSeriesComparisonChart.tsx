@@ -118,6 +118,11 @@ interface TimeSeriesComparisonChartProps {
   data: TimeSeriesPoint[];
   hasComparison: boolean;
   visitsSupportsGranularity: boolean;
+  visitsComparisonLabels?: {
+    note: string;
+    currentLabel: string;
+    previousLabel: string;
+  };
   todayVisitsSummary?: { current: number; previous: number };
   summaryTotals: {
     revenue: number;
@@ -143,6 +148,7 @@ export default function TimeSeriesComparisonChart({
   data,
   hasComparison,
   visitsSupportsGranularity,
+  visitsComparisonLabels,
   todayVisitsSummary,
   summaryTotals,
 }: TimeSeriesComparisonChartProps) {
@@ -403,12 +409,21 @@ export default function TimeSeriesComparisonChart({
           }}
         >
           <p style={{ margin: '0 0 16px', fontSize: '0.9rem', color: 'var(--color-text-light)' }}>
-            ملاحظة: عداد الزيارات يسجل إجماليات يومية فقط (بدون تفصيل بالساعة). مقارنة اليوم بأمس:
+            {visitsComparisonLabels?.note ??
+              'ملاحظة: عداد الزيارات يسجل إجماليات يومية فقط (بدون تفصيل بالساعة). مقارنة اليوم بأمس:'}
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
             {[
-              { label: 'زيارات اليوم', value: todayVisitsSummary?.current ?? summaryTotals.visits, color: '#d97706' },
-              { label: 'زيارات أمس', value: todayVisitsSummary?.previous ?? summaryTotals.prevVisits, color: '#94a3b8' },
+              {
+                label: visitsComparisonLabels?.currentLabel ?? 'زيارات اليوم',
+                value: todayVisitsSummary?.current ?? summaryTotals.visits,
+                color: '#d97706',
+              },
+              {
+                label: visitsComparisonLabels?.previousLabel ?? 'زيارات أمس',
+                value: todayVisitsSummary?.previous ?? summaryTotals.prevVisits,
+                color: '#94a3b8',
+              },
             ].map((bar) => {
               const maxV = Math.max(
                 todayVisitsSummary?.current ?? summaryTotals.visits,

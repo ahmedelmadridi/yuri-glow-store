@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { formatPrice } from '@/utils/format';
 import Link from 'next/link';
@@ -7,42 +8,42 @@ import { getShippingSettings, getPaymentSettings } from '@/app/actions/settings'
 import ExpandableContainer from '@/components/ExpandableContainer';
 import AdminChartsDashboard from '@/components/admin/AdminChartsDashboard';
 import {
-  AnalyticsPeriod,
   OrderRecord,
   StoreMetricRow,
   buildAdminChartsData,
   calculatePeriodStats,
-  toEgyptDate,
+  formatUtcMsToYmd,
+  resolvePeriodWindow,
   toEgyptDateInt,
 } from '@/lib/adminAnalytics';
 
 export const revalidate = 0; // Disable caching for admin dashboard
 
-const VALID_PERIODS = new Set<AnalyticsPeriod>(['all', 'today', '7d', '30d', '90d', '1y']);
-
-function getPeriodLabel(period: AnalyticsPeriod): string {
-  switch (period) {
-    case 'today':
-      return 'اليوم';
-    case '7d':
-      return 'آخر 7 أيام';
-    case '30d':
-      return 'آخر 30 يوم';
-    case '90d':
-      return 'آخر 90 يوم';
-    case '1y':
-      return 'آخر سنة';
-    default:
-      return 'كل الأوقات';
-  }
-}
-
-export default async function AdminDashboard({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
+export default async function AdminDashboard({
+  searchParams,
+}: {
+  searchParams: Promise<{ period?: string; from?: string; to?: string; days?: string }>;
+}) {
   const resolvedParams = await searchParams;
-  const rawPeriod = resolvedParams.period || 'all';
-  const period: AnalyticsPeriod = VALID_PERIODS.has(rawPeriod as AnalyticsPeriod)
-    ? (rawPeriod as AnalyticsPeriod)
-    : 'all';
+  const now = new Date();
+  const {
+    period,
+    startDateIso: startDate,
+    endDateIso: endDate,
+    prevStartDateIso: prevStartDate,
+    prevEndDateIso: prevEndDate,
+    selectedDays,
+    selectedDayInts,
+    periodLabel,
+    periodSubtitle,
+    comparisonLabel,
+  } = resolvePeriodWindow({
+    period: resolvedParams.period,
+    from: resolvedParams.from,
+    to: resolvedParams.to,
+    days: resolvedParams.days,
+    now,
+  });
 
   const [shippingSettingsRes, paymentSettingsRes] = await Promise.all([
     getShippingSettings(),
@@ -53,44 +54,6 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
     walletTitle: paymentSettingsRes.data.wallet_title,
     codTitle: paymentSettingsRes.data.cod_title,
   };
-
-  const now = new Date();
-  const EGYPT_OFFSET_MS = 2 * 60 * 60 * 1000;
-  const DAY_MS = 24 * 60 * 60 * 1000;
-  const egyptNow = toEgyptDate(now);
-  const todayEgyptMidnightUtcMs =
-    Date.UTC(egyptNow.getUTCFullYear(), egyptNow.getUTCMonth(), egyptNow.getUTCDate(), 0, 0, 0, 0) -
-    EGYPT_OFFSET_MS;
-
-  let startDate: string | null = null;
-  let prevStartDate: string | null = null;
-  let comparisonLabel = '';
-
-  if (period === 'today') {
-    startDate = new Date(todayEgyptMidnightUtcMs).toISOString();
-    prevStartDate = new Date(todayEgyptMidnightUtcMs - DAY_MS).toISOString();
-    comparisonLabel = 'مقارنة بالأمس';
-  } else if (period === '7d') {
-    startDate = new Date(todayEgyptMidnightUtcMs - 6 * DAY_MS).toISOString();
-    prevStartDate = new Date(todayEgyptMidnightUtcMs - 13 * DAY_MS).toISOString();
-    comparisonLabel = 'مقارنة بـ 7 أيام السابقة';
-  } else if (period === '30d') {
-    startDate = new Date(todayEgyptMidnightUtcMs - 29 * DAY_MS).toISOString();
-    prevStartDate = new Date(todayEgyptMidnightUtcMs - 59 * DAY_MS).toISOString();
-    comparisonLabel = 'مقارنة بـ 30 يوماً السابقة';
-  } else if (period === '90d') {
-    startDate = new Date(todayEgyptMidnightUtcMs - 89 * DAY_MS).toISOString();
-    prevStartDate = new Date(todayEgyptMidnightUtcMs - 179 * DAY_MS).toISOString();
-    comparisonLabel = 'مقارنة بـ 90 يوماً السابقة';
-  } else if (period === '1y') {
-    const start1yMs =
-      Date.UTC(egyptNow.getUTCFullYear(), egyptNow.getUTCMonth() - 11, 1) - EGYPT_OFFSET_MS;
-    const prevStart1yMs =
-      Date.UTC(egyptNow.getUTCFullYear() - 1, egyptNow.getUTCMonth() - 11, 1) - EGYPT_OFFSET_MS;
-    startDate = new Date(start1yMs).toISOString();
-    prevStartDate = new Date(prevStart1yMs).toISOString();
-    comparisonLabel = 'مقارنة بالسنة السابقة';
-  }
 
   // Fetch orders starting from prevStartDate (for comparison) or startDate or all
   const fetchFromDate = prevStartDate || startDate;
@@ -121,6 +84,9 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   if (fetchFromDate) {
     ordersQuery = ordersQuery.gte('created_at', fetchFromDate);
   }
+  if (endDate) {
+    ordersQuery = ordersQuery.lt('created_at', endDate);
+  }
 
   const { data: allOrders, error: ordersError } = await ordersQuery;
 
@@ -146,6 +112,9 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   if (startDate) {
     cartEventsQuery = cartEventsQuery.gte('created_at', startDate);
   }
+  if (endDate) {
+    cartEventsQuery = cartEventsQuery.lt('created_at', endDate);
+  }
 
   const { data: cartEventsData, error: cartEventsError } = await cartEventsQuery;
 
@@ -156,6 +125,9 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
 
   if (startDate) {
     wishlistQuery = wishlistQuery.gte('created_at', startDate);
+  }
+  if (endDate) {
+    wishlistQuery = wishlistQuery.lt('created_at', endDate);
   }
 
   const { data: wishlistData, error: wishlistError } = await wishlistQuery;
@@ -168,6 +140,9 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
 
   if (startDate) {
     searchLogsQuery = searchLogsQuery.gte('created_at', startDate);
+    if (endDate) {
+      searchLogsQuery = searchLogsQuery.lt('created_at', endDate);
+    }
   } else {
     searchLogsQuery = searchLogsQuery.limit(1000);
   }
@@ -181,15 +156,32 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   // Partition orders into current period and previous period
   const rawOrders = (allOrders || []) as OrderRecord[];
   const currentOrders = startDate
-    ? rawOrders.filter(o => new Date(o.created_at) >= new Date(startDate!))
+    ? rawOrders.filter((o) => {
+        const d = new Date(o.created_at);
+        if (d < new Date(startDate!)) return false;
+        if (endDate && d >= new Date(endDate)) return false;
+        if (selectedDayInts && !selectedDayInts.has(toEgyptDateInt(d))) return false;
+        return true;
+      })
     : rawOrders;
 
-  const previousOrders = (startDate && prevStartDate)
-    ? rawOrders.filter(o => {
-        const d = new Date(o.created_at);
-        return d >= new Date(prevStartDate!) && d < new Date(startDate!);
-      })
-    : [];
+  const previousOrders =
+    startDate && prevStartDate
+      ? rawOrders.filter((o) => {
+          const d = new Date(o.created_at);
+          const prevEnd = prevEndDate || startDate!;
+          return d >= new Date(prevStartDate!) && d < new Date(prevEnd);
+        })
+      : [];
+
+  const filterBySelectedDays = <T extends { created_at: string }>(rows: T[] | null | undefined): T[] => {
+    const list = rows || [];
+    if (!selectedDayInts) return list;
+    return list.filter((row) => selectedDayInts.has(toEgyptDateInt(new Date(row.created_at))));
+  };
+  const scopedCartEvents = filterBySelectedDays(cartEventsData);
+  const scopedWishlistEvents = filterBySelectedDays(wishlistData);
+  const scopedSearchLogs = filterBySelectedDays(searchLogsData);
 
   const currentStats = calculatePeriodStats(currentOrders, currentGovernorates);
   const previousStats = calculatePeriodStats(previousOrders, currentGovernorates);
@@ -227,24 +219,36 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
     currentMetrics.addToCart = metricsRows.find(m => m.id === 2)?.total_visits || 0;
     currentMetrics.initiateCheckout = metricsRows.find(m => m.id === 3)?.total_visits || 0;
   } else {
-    const todayInt = toEgyptDateInt(now);
     const startDayInt = toEgyptDateInt(new Date(startDate));
+    const endDayInt = endDate
+      ? toEgyptDateInt(new Date(new Date(endDate).getTime() - 1))
+      : toEgyptDateInt(now);
     const prevStartDayInt = prevStartDate ? toEgyptDateInt(new Date(prevStartDate)) : null;
+    const prevEndDayInt = prevStartDate
+      ? toEgyptDateInt(new Date(new Date(prevEndDate || startDate).getTime() - 1))
+      : null;
 
     metricsRows.forEach(r => {
       if (r.id > 10) {
         const type = r.id % 10;
         const dInt = Math.floor(r.id / 10);
 
-        // Current period: from startDayInt to todayInt
-        if (dInt >= startDayInt && dInt <= todayInt) {
+        const inCurrent = selectedDayInts
+          ? selectedDayInts.has(dInt)
+          : dInt >= startDayInt && dInt <= endDayInt;
+
+        if (inCurrent) {
           if (type === 1) currentMetrics.visits += r.total_visits;
           else if (type === 2) currentMetrics.addToCart += r.total_visits;
           else if (type === 3) currentMetrics.initiateCheckout += r.total_visits;
         }
 
-        // Previous period: from prevStartDayInt to startDayInt - 1
-        if (prevStartDayInt !== null && dInt >= prevStartDayInt && dInt < startDayInt) {
+        if (
+          prevStartDayInt !== null &&
+          prevEndDayInt !== null &&
+          dInt >= prevStartDayInt &&
+          dInt <= prevEndDayInt
+        ) {
           if (type === 1) previousMetrics.visits += r.total_visits;
           else if (type === 2) previousMetrics.addToCart += r.total_visits;
           else if (type === 3) previousMetrics.initiateCheckout += r.total_visits;
@@ -257,7 +261,10 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
     period,
     now,
     startDateIso: startDate,
+    endDateIso: endDate,
     prevStartDateIso: prevStartDate,
+    prevEndDateIso: prevEndDate,
+    selectedDays,
     currentOrders,
     previousOrders,
     metricsRows,
@@ -308,7 +315,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
 
   // Cart Analytics Processing
   const cartCounts: Record<number, { productId: number; name: string; image: string; adds: number; totalQuantity: number; stock: number }> = {};
-  (cartEventsData || []).forEach((event: any) => {
+  scopedCartEvents.forEach((event: any) => {
     if (event.action === 'add') {
       const pId = Number(event.product_id);
       const productInfo = productMap[pId] || { name: `منتج #${pId}`, image: '', stock: 0 };
@@ -330,11 +337,11 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   const topCart = Object.values(cartCounts)
     .sort((a, b) => b.adds - a.adds);
 
-  const totalCartAdds = (cartEventsData || []).filter((e: any) => e.action === 'add').length;
+  const totalCartAdds = scopedCartEvents.filter((e: any) => e.action === 'add').length;
 
   // Wishlist Analytics Processing
   const wishlistCounts: Record<number, { productId: number; name: string; image: string; adds: number; stock: number }> = {};
-  (wishlistData || []).forEach((event: any) => {
+  scopedWishlistEvents.forEach((event: any) => {
     if (event.action === 'add') {
       const pId = Number(event.product_id);
       const productInfo = productMap[pId] || { name: `منتج #${pId}`, image: '', stock: 0 };
@@ -354,11 +361,11 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   const topWishlist = Object.values(wishlistCounts)
     .sort((a, b) => b.adds - a.adds);
 
-  const totalWishlistAdds = (wishlistData || []).filter((e: any) => e.action === 'add').length;
+  const totalWishlistAdds = scopedWishlistEvents.filter((e: any) => e.action === 'add').length;
 
   // Search Analytics Processing
   const searchCounts: Record<string, { query: string; count: number; lastSearched: string }> = {};
-  (searchLogsData || []).forEach((log: any) => {
+  scopedSearchLogs.forEach((log: any) => {
     const rawQ = (log.query || '').trim();
     if (!rawQ) return;
     const lowerQ = rawQ.toLowerCase();
@@ -378,7 +385,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   const topSearches = Object.values(searchCounts)
     .sort((a, b) => b.count - a.count);
 
-  const totalSearches = (searchLogsData || []).length;
+  const totalSearches = scopedSearchLogs.length;
 
   const formatTimeAgo = (dateStr: string) => {
     try {
@@ -405,7 +412,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
       return (
         <div style={{ marginTop: '8px' }}>
           <span style={{ fontSize: '0.75rem', color: 'var(--color-text-light)', backgroundColor: '#f5f5f5', padding: '2px 8px', borderRadius: '10px' }}>
-            إجمالي شامل
+            {selectedDayInts ? 'مجموع الأيام المختارة' : 'إجمالي شامل'}
           </span>
         </div>
       );
@@ -447,10 +454,12 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
         <div>
           <h1 style={{ margin: 0, color: 'var(--color-primary-dark)' }}>نظرة عامة وإحصائيات</h1>
           <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', color: 'var(--color-text-light)' }}>
-            مقارنة الأداء والنمو بالفترة السابقة
+            {periodSubtitle}
           </p>
         </div>
-        <DateFilter />
+        <Suspense fallback={null}>
+          <DateFilter todayDateStr={formatUtcMsToYmd(now.getTime())} />
+        </Suspense>
       </div>
       
       {/* KPI Cards */}
@@ -530,7 +539,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
             <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--color-primary-dark)' }}>المنتجات الأكثر مبيعاً 🏆</h2>
             <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)' }}>
-              {getPeriodLabel(period)}
+              {periodLabel}
             </span>
           </div>
           {bestSellers.length > 0 ? (
@@ -640,7 +649,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
             <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--color-primary-dark)' }}>المنتجات الأكثر إضافة للسلة 🛒</h2>
             <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)' }}>
-              {getPeriodLabel(period)}
+              {periodLabel}
             </span>
           </div>
 
@@ -731,7 +740,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
             <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--color-primary-dark)' }}>المنتجات الأكثر في المفضلة ❤️</h2>
             <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)' }}>
-              {getPeriodLabel(period)}
+              {periodLabel}
             </span>
           </div>
 
@@ -822,7 +831,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
             <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--color-primary-dark)' }}>الكلمات الأكثر بحثاً في المتجر 🔍</h2>
             <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)' }}>
-              {getPeriodLabel(period)}
+              {periodLabel}
             </span>
           </div>
 

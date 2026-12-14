@@ -45,6 +45,7 @@ export default function AdminChartsDashboard({
           data={chartsData.timeSeries}
           hasComparison={chartsData.hasComparison}
           visitsSupportsGranularity={chartsData.visitsSupportsGranularity}
+          visitsComparisonLabels={chartsData.visitsComparisonLabels}
           todayVisitsSummary={{
             current: summaryTotals.visits,
             previous: summaryTotals.prevVisits,
