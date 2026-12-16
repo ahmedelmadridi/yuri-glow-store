@@ -1,5 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { getProducts } from '@/data/products';
+import { fetchOffersConfig } from '@/lib/offersConfig';
+import { supabase } from '@/lib/supabase';
 import { createProductSlug } from '@/utils/slug';
 import { getLocaleLanguageLinks, getLocalizedUrl, toAbsoluteImageUrl } from '@/lib/seo';
 
@@ -27,8 +29,13 @@ function createBilingualEntries(
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const products = await getProducts();
+  const [products, offersConfig, bundles] = await Promise.all([
+    getProducts(),
+    fetchOffersConfig(supabase),
+    getProducts(undefined, { onlyBundles: true }),
+  ]);
   const now = new Date();
+  const hasVisibleBundles = offersConfig.bundles_section_enabled && bundles.length > 0;
 
   const staticPages: Array<{
     path: string;
@@ -37,6 +44,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }> = [
     { path: '/', changeFrequency: 'daily', priority: 1 },
     { path: '/products', changeFrequency: 'daily', priority: 0.9 },
+    ...(hasVisibleBundles ? [{ path: '/bundles', changeFrequency: 'daily' as ChangeFrequency, priority: 0.9 }] : []),
     { path: '/about', changeFrequency: 'monthly', priority: 0.5 },
     { path: '/contact', changeFrequency: 'monthly', priority: 0.5 },
     { path: '/return-policy', changeFrequency: 'monthly', priority: 0.3 },

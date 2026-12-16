@@ -52,6 +52,25 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
         <div onClick={(e) => e.preventDefault()} style={{ position: 'absolute', top: '10px', insetInlineEnd: '10px', zIndex: 10 }}>
           <WishlistButton productId={product.id} />
         </div>
+        {rawProduct.is_bundle && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '10px',
+              insetInlineStart: '10px',
+              backgroundColor: 'rgba(43, 48, 36, 0.88)',
+              color: '#FDFCF0',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              zIndex: 9,
+              border: '1px solid rgba(190, 152, 55, 0.65)',
+            }}
+          >
+            {locale === 'en' ? 'Bundle Offer 🎁' : 'باندل توفير 🎁'}
+          </div>
+        )}
       </Link>
       <div className={styles.productInfo}>
         <div className={styles.productCategory}>{product.category}</div>

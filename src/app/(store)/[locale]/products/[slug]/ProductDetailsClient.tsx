@@ -10,11 +10,13 @@ import ReviewForm from '@/components/ReviewForm';
 import WishlistButton from '@/components/WishlistButton';
 import ProductGallery from '@/components/ProductGallery';
 import { getConcernsForProduct } from '@/data/concerns';
+import { createProductSlug } from '@/utils/slug';
 import styles from './page.module.css';
 
 interface ProductDetailsClientProps {
   product: Product;
   relatedProducts: Product[];
+  bundleComponents?: Product[];
   reviews: any[];
   calculatedDiscount?: number | null;
 }
@@ -22,6 +24,7 @@ interface ProductDetailsClientProps {
 export default function ProductDetailsClient({
   product: rawProduct,
   relatedProducts,
+  bundleComponents = [],
   reviews,
   calculatedDiscount,
 }: ProductDetailsClientProps) {
@@ -30,13 +33,15 @@ export default function ProductDetailsClient({
 
   return (
     <div className="container" style={{ padding: 'var(--spacing-3xl) var(--spacing-md)' }}>
-      <div className={styles.breadcrumb} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <Link href="/">{t('product.breadcrumbHome')}</Link>
-        <span>{isRTL ? '>' : '/'}</span>
-        <Link href="/products">{t('product.breadcrumbProducts')}</Link>
-        <span>{isRTL ? '>' : '/'}</span>
-        <span style={{ color: 'var(--color-primary-dark)', fontWeight: 'bold' }}>{product.name}</span>
-      </div>
+          <div className={styles.breadcrumb} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Link href="/">{t('product.breadcrumbHome')}</Link>
+            <span>{isRTL ? '>' : '/'}</span>
+            <Link href={rawProduct.is_bundle ? '/bundles' : '/products'}>
+              {rawProduct.is_bundle ? t('nav.bundles') : t('product.breadcrumbProducts')}
+            </Link>
+            <span>{isRTL ? '>' : '/'}</span>
+            <span style={{ color: 'var(--color-primary-dark)', fontWeight: 'bold' }}>{product.name}</span>
+          </div>
 
       <div className={styles.productLayout}>
         <div className={styles.imageSection}>
@@ -92,7 +97,43 @@ export default function ProductDetailsClient({
                 {formatPrice(product.original_price, locale)}
               </div>
             )}
+            {product.original_price != null && product.original_price > product.price && rawProduct.is_bundle && (
+              <span
+                style={{
+                  backgroundColor: '#e8f5e9',
+                  color: '#2e7d32',
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                }}
+              >
+                {locale === 'en'
+                  ? `Save ${formatPrice(product.original_price - product.price, locale)}`
+                  : `توفير ${formatPrice(product.original_price - product.price, locale)}`}
+              </span>
+            )}
           </div>
+
+          {rawProduct.is_bundle && (
+            <div
+              style={{
+                backgroundColor: '#fbf7ea',
+                border: '1px solid rgba(190, 152, 55, 0.45)',
+                color: '#6e5822',
+                borderRadius: '8px',
+                padding: '10px 14px',
+                fontSize: '0.9rem',
+                marginBottom: 'var(--spacing-md)',
+                lineHeight: 1.5,
+              }}
+            >
+              <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض باندل خاص:'}</strong>{' '}
+              {locale === 'en'
+                ? 'Already discounted ~5% on top of individual prices (coupon codes do not apply to bundles).'
+                : 'مخفض بالفعل بخصم إضافي ~5% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على الباندلز).'}
+            </div>
+          )}
           
           {/* Stock Indicator */}
           {product.stock_quantity !== undefined && product.stock_quantity !== null && product.stock_quantity > 0 && (
@@ -139,6 +180,73 @@ export default function ProductDetailsClient({
           </div>
         </div>
       </div>
+
+      {/* Bundle Included Components */}
+      {rawProduct.is_bundle && bundleComponents.length > 0 && (
+        <div
+          style={{
+            marginTop: 'var(--spacing-2xl)',
+            backgroundColor: '#fffdf7',
+            border: '1px solid rgba(190, 152, 55, 0.35)',
+            padding: 'var(--spacing-xl)',
+            borderRadius: 'var(--border-radius-lg)',
+          }}
+        >
+          <h2 style={{ marginBottom: 'var(--spacing-md)', color: 'var(--color-primary-dark)', fontSize: '1.5rem' }}>
+            {locale === 'en'
+              ? `Included in This Bundle (${bundleComponents.length} items)`
+              : `محتويات هذا الباندل (${bundleComponents.length} منتجات)`}
+          </h2>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: '14px',
+            }}
+          >
+            {bundleComponents.map((compRaw) => {
+              const comp = getLocalizedProduct(compRaw, locale);
+              return (
+                <Link
+                  key={compRaw.id}
+                  href={`/products/${createProductSlug(compRaw.name, compRaw.id)}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    padding: '10px',
+                    borderRadius: '10px',
+                    backgroundColor: 'white',
+                    border: '1px solid var(--color-border)',
+                    textDecoration: 'none',
+                    color: 'inherit',
+                  }}
+                >
+                  <img
+                    src={comp.image}
+                    alt={comp.name}
+                    style={{
+                      width: '56px',
+                      height: '56px',
+                      objectFit: 'cover',
+                      borderRadius: '8px',
+                      flexShrink: 0,
+                      border: '1px solid #f0f0f0',
+                    }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.9rem', lineHeight: 1.35 }}>{comp.name}</div>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--color-primary-dark)', marginTop: '4px', fontWeight: 600 }}>
+                      {locale === 'en' ? 'Single price: ' : 'السعر منفرداً: '}
+                      {formatPrice(comp.price, locale)}
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Full Width Product Description & Features */}
       {(product.features || product.ingredients || product.usage_instructions) && (

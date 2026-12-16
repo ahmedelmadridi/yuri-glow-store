@@ -8,6 +8,7 @@ import { getLocalizedProduct } from '@/data/products';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
+import { escapeTelegramHtml, formatTelegramOrderItems } from '@/utils/telegramFormat';
 import { getEgyptianPhoneErrorMessage, validateEgyptianPhone } from '@/utils/phone';
 import { sendTelegramOrder } from '@/app/actions/telegram';
 import { validateCoupon } from '@/app/actions/coupons';
@@ -227,8 +228,31 @@ export default function CheckoutPage() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
+  const bundleSubtotal = cart.reduce(
+    (sum, item) => (item.product.is_bundle ? sum + item.product.price * item.quantity : sum),
+    0
+  );
+  const nonBundleSubtotal = Math.max(0, totalPrice - bundleSubtotal);
+  const hasBundlesInCart = bundleSubtotal > 0;
+  const hasOnlyBundlesInCart = hasBundlesInCart && nonBundleSubtotal <= 0;
+
+  useEffect(() => {
+    if (hasOnlyBundlesInCart && appliedCoupon) {
+      setAppliedCoupon(null);
+    }
+  }, [hasOnlyBundlesInCart, appliedCoupon]);
+
   const handleApplyCoupon = async () => {
     setCouponError('');
+    if (hasOnlyBundlesInCart) {
+      setCouponError(
+        locale === 'en'
+          ? 'Coupon codes cannot be applied to bundles and routines.'
+          : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها مخفضة بالفعل.'
+      );
+      setAppliedCoupon(null);
+      return;
+    }
     if (!couponCode.trim()) return;
     
     setIsCheckingCoupon(true);
@@ -244,11 +268,12 @@ export default function CheckoutPage() {
     }
   };
 
-  // Calculate totals
-  let subtotal = totalPrice;
-  if (appliedCoupon) {
-    subtotal = Math.round(subtotal - (subtotal * (appliedCoupon.discount / 100)));
-  }
+  // Calculate totals (coupons apply only to non-bundle products)
+  const couponDiscountAmount =
+    appliedCoupon && nonBundleSubtotal > 0
+      ? Math.round(nonBundleSubtotal * (appliedCoupon.discount / 100))
+      : 0;
+  const subtotal = Math.max(0, totalPrice - couponDiscountAmount);
   
   // Free shipping check based on dynamic settings
   const isFreeShippingQualified =
@@ -364,26 +389,27 @@ export default function CheckoutPage() {
 
     // 2. Send Telegram Notification
     try {
-      const orderItemsText = orderItemsList.map(item => `- ${item.name} (x${item.quantity})`).join('\n');
+      const orderItemsText = formatTelegramOrderItems(orderItemsList);
       let paymentText = '';
       if (formData.paymentMethod === 'wallet') {
-        paymentText = `${orderResult.walletTitle || paymentSettings.wallet_title}\n🔢 <b>الرقم المحول منه:</b> ${formData.walletReference}`;
+        paymentText = `${escapeTelegramHtml(orderResult.walletTitle || paymentSettings.wallet_title)}\n🔢 <b>الرقم المحول منه:</b> ${escapeTelegramHtml(formData.walletReference)}`;
       } else {
-        paymentText = `${orderResult.codTitle || paymentSettings.cod_title}\n${orderDepositAmount > 0 ? `(تم دفع مبلغ ${orderDepositAmount} مقدماً من: ${formData.walletReference || 'لم يحدد'})` : '(بدون عربون)'}`;
+        paymentText = `${escapeTelegramHtml(orderResult.codTitle || paymentSettings.cod_title)}\n${orderDepositAmount > 0 ? `(تم دفع مبلغ ${orderDepositAmount} مقدماً من: ${escapeTelegramHtml(formData.walletReference || 'لم يحدد')})` : '(بدون عربون)'}`;
       }
 
+      const couponNoteSuffix = hasBundlesInCart && nonBundleSubtotal > 0 ? ' - على المنتجات الفردية فقط' : '';
       const shortOrderId = orderId.split('-')[0].toUpperCase();
       const message = `
 📦 <b>طلب جديد!</b> (Yuri Glow)
 🆔 <b>كود الطلب:</b> #${shortOrderId}
 
-👤 <b>الاسم:</b> ${formData.name}
-📱 <b>الهاتف:</b> ${normalizedPhone}
-📍 <b>المحافظة:</b> ${selectedGov} (${governorateMap[selectedGov] || selectedGov})
-🏠 <b>العنوان:</b> ${formData.address}
-📝 <b>ملاحظات:</b> ${formData.notes || 'لا يوجد'}
+👤 <b>الاسم:</b> ${escapeTelegramHtml(formData.name)}
+📱 <b>الهاتف:</b> ${escapeTelegramHtml(normalizedPhone)}
+📍 <b>المحافظة:</b> ${escapeTelegramHtml(selectedGov)} (${escapeTelegramHtml(governorateMap[selectedGov] || selectedGov)})
+🏠 <b>العنوان:</b> ${escapeTelegramHtml(formData.address)}
+📝 <b>ملاحظات:</b> ${escapeTelegramHtml(formData.notes || 'لا يوجد')}
 💳 <b>طريقة الدفع:</b> ${paymentText}
-🎟️ <b>كود الخصم:</b> ${orderCoupon ? `${orderCoupon.code} (${orderCoupon.discount}%)` : 'لا يوجد'}
+🎟️ <b>كود الخصم:</b> ${orderCoupon ? `${escapeTelegramHtml(orderCoupon.code)} (${orderCoupon.discount}%${couponNoteSuffix})` : 'لا يوجد'}
 
 🛍️ <b>المنتجات:</b>
 ${orderItemsText}
@@ -544,19 +570,29 @@ ${orderItemsText}
             {cart.map((item, index) => {
               const product = getLocalizedProduct(item.product, locale);
               const stock = item.product.stock_quantity;
+              const isUnavailable = item.product.is_available === false;
               const isOut = stock !== undefined && stock !== null && stock <= 0;
               const isOver = stock !== undefined && stock !== null && stock > 0 && item.quantity > stock;
               return (
                 <div key={index} className={styles.summaryItem} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '4px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                    <span className={styles.summaryItemName}>{product.name} (x{item.quantity})</span>
-                    <span>{formatPrice(product.price, locale)}</span>
+                    <span className={styles.summaryItemName}>
+                      {product.name} (x{item.quantity})
+                      {item.product.is_bundle ? (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--color-primary-dark)', marginInlineStart: '6px', fontWeight: 600 }}>
+                          {locale === 'en' ? '[Bundle]' : '[باندل]'}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span>{formatPrice(product.price * item.quantity, locale)}</span>
                   </div>
-                  {(isOut || isOver) && (
+                  {(isUnavailable || isOut || isOver) && (
                     <div style={{ color: '#c62828', fontSize: '0.82rem', fontWeight: 600 }}>
-                      {isOut
-                        ? (locale === 'en' ? 'Out of stock' : 'نفد من المخزون')
-                        : (locale === 'en' ? `Only ${stock} left in stock` : `المتبقي في المخزون: ${stock} فقط`)}
+                      {isUnavailable
+                        ? (locale === 'en' ? 'Currently unavailable' : 'غير متاح حالياً')
+                        : isOut
+                          ? (locale === 'en' ? 'Out of stock' : 'نفد من المخزون')
+                          : (locale === 'en' ? `Only ${stock} left in stock` : `المتبقي في المخزون: ${stock} فقط`)}
                     </div>
                   )}
                 </div>
@@ -564,11 +600,11 @@ ${orderItemsText}
             })}
           </div>
 
-          {cart.some((item) => item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (item.product.stock_quantity <= 0 || item.quantity > item.product.stock_quantity)) && (
+          {cart.some((item) => item.product.is_available === false || (item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (item.product.stock_quantity <= 0 || item.quantity > item.product.stock_quantity))) && (
             <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '10px 12px', borderRadius: '6px', marginTop: '10px', fontSize: '0.88rem', fontWeight: 600 }}>
               {locale === 'en'
-                ? 'Some items in your cart exceed available stock. '
-                : 'بعض المنتجات في سلتك لم تعد متوفرة بالكمية المطلوبة. '}
+                ? 'Some items in your cart are unavailable or exceed available stock. '
+                : 'بعض المنتجات في سلتك غير متاحة أو تتجاوز الكمية المتوفرة. '}
               <Link href="/cart" style={{ color: '#8e0000', textDecoration: 'underline' }}>
                 {locale === 'en' ? 'Update Cart' : 'تعديل السلة'}
               </Link>
@@ -581,7 +617,13 @@ ${orderItemsText}
             <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.9rem', fontWeight: 'bold' }}>
               {t('checkout.haveCoupon')}
             </label>
-            {!appliedCoupon ? (
+            {hasOnlyBundlesInCart ? (
+              <div style={{ backgroundColor: '#fff8e1', color: '#8a6d1a', border: '1px solid #ffe082', padding: '10px 12px', borderRadius: '6px', fontSize: '0.86rem', lineHeight: 1.5 }}>
+                {locale === 'en'
+                  ? 'Coupon codes cannot be used on bundles and routines, as they already include an extra 5% bundle discount.'
+                  : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها تشمل بالفعل خصماً إضافياً 5%.'}
+              </div>
+            ) : !appliedCoupon ? (
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input 
                   type="text" 
@@ -623,6 +665,13 @@ ${orderItemsText}
                 </button>
               </div>
             )}
+            {!hasOnlyBundlesInCart && hasBundlesInCart && (
+              <div style={{ fontSize: '0.8rem', color: '#8a6d1a', marginTop: '6px' }}>
+                {locale === 'en'
+                  ? `Note: Coupon discounts apply only to regular items (${formatPrice(nonBundleSubtotal, locale)}) and exclude bundles.`
+                  : `ملاحظة: كود الخصم يُطبق على المنتجات الفردية فقط (${formatPrice(nonBundleSubtotal, locale)}) ولا يشمل الباندلز.`}
+              </div>
+            )}
             {couponError && <div style={{ color: '#e74c3c', fontSize: '0.8rem', marginTop: '4px' }}>{couponError}</div>}
           </div>
 
@@ -638,7 +687,7 @@ ${orderItemsText}
           {appliedCoupon && (
             <div className={styles.summaryRow} style={{ color: '#27ae60' }}>
               <span>{t('checkout.afterDiscount')} ({appliedCoupon.discount}%)</span>
-              <span>{formatPrice(Math.round(totalPrice - (totalPrice * (appliedCoupon.discount / 100))), locale)}</span>
+              <span>{formatPrice(subtotal, locale)}</span>
             </div>
           )}
           <div className={styles.summaryRow}>

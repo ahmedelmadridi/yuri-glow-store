@@ -3,6 +3,7 @@ export const ar = {
   nav: {
     home: 'الرئيسية',
     products: 'المنتجات',
+    bundles: 'الباندلز والروتينز',
     track: 'تتبع طلبك',
     about: 'من نحن',
     contact: 'اتصل بنا',

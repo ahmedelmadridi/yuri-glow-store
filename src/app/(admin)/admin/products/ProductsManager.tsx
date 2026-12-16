@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Product } from '@/data/products';
 import { formatPrice } from '@/utils/format';
+import { toggleProductVisibility } from '@/app/actions/offers';
 import DeleteProductButton from './DeleteProductButton';
 
 type StockFilterType = 'ALL' | 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
@@ -17,6 +18,22 @@ export default function ProductsManager({ products }: ProductsManagerProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [stockFilter, setStockFilter] = useState<StockFilterType>('ALL');
+  const [hiddenMap, setHiddenMap] = useState<Record<number, boolean>>(() =>
+    Object.fromEntries(products.map((p) => [p.id, Boolean(p.is_hidden)]))
+  );
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+
+  const handleToggleVisibility = async (productId: number) => {
+    const currentlyHidden = Boolean(hiddenMap[productId]);
+    setTogglingId(productId);
+    const res = await toggleProductVisibility(productId, currentlyHidden);
+    setTogglingId(null);
+    if (res.success) {
+      setHiddenMap((prev) => ({ ...prev, [productId]: !currentlyHidden }));
+    } else {
+      alert(res.error || 'تعذر تغيير حالة الظهور');
+    }
+  };
 
   // Extract unique categories
   const categories = useMemo(() => {
@@ -395,6 +412,16 @@ export default function ProductsManager({ products }: ProductsManagerProps) {
                         }}
                       />
                       <span style={{ fontWeight: 'bold' }}>{product.name}</span>
+                      {product.is_bundle && (
+                        <span style={{ backgroundColor: '#fbf7ea', color: '#8c753b', border: '1px solid rgba(190, 152, 55, 0.5)', padding: '2px 8px', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
+                          باندل 🎁
+                        </span>
+                      )}
+                      {hiddenMap[product.id] && (
+                        <span style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '2px 8px', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
+                          مخفي
+                        </span>
+                      )}
                     </td>
                     <td style={{ padding: 'var(--spacing-md)' }}>
                       <span
@@ -460,6 +487,28 @@ export default function ProductsManager({ products }: ProductsManagerProps) {
                         alignItems: 'center',
                       }}
                     >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleVisibility(product.id)}
+                        disabled={togglingId === product.id}
+                        style={{
+                          color: hiddenMap[product.id] ? '#2e7d32' : '#795548',
+                          backgroundColor: hiddenMap[product.id] ? '#e8f5e9' : '#fff8e1',
+                          border: '1px solid rgba(0,0,0,0.08)',
+                          padding: '6px 10px',
+                          borderRadius: '4px',
+                          fontSize: '0.85rem',
+                          fontWeight: 'bold',
+                          cursor: togglingId === product.id ? 'wait' : 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {togglingId === product.id
+                          ? '...'
+                          : hiddenMap[product.id]
+                            ? 'إظهار'
+                            : 'إخفاء'}
+                      </button>
                       <Link
                         href={`/admin/products/${product.id}/edit`}
                         style={{

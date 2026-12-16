@@ -4,6 +4,8 @@ import { requireAdmin } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { revalidatePath } from 'next/cache';
 import { translateProductFields } from './translate';
+import { OFFERS_CONFIG_KEY, fetchOffersConfig } from '@/lib/offersConfig';
+import { revalidateStore } from './revalidate';
 import fs from 'fs';
 import path from 'path';
 
@@ -144,9 +146,41 @@ export async function deleteProduct(productId: number) {
     if (error) {
       throw new Error(error.message);
     }
-    
-    revalidatePath('/', 'layout');
-    
+
+    // Clean up deleted product from offers_config if present
+    try {
+      const config = await fetchOffersConfig(supabaseAdmin);
+      const nextHidden = config.hidden_product_ids.filter((id) => id !== productId);
+      const nextBundles = { ...config.bundles };
+      let bundlesChanged = delete nextBundles[String(productId)];
+      for (const [bId, meta] of Object.entries(nextBundles)) {
+        if (meta.componentIds.includes(productId)) {
+          const filtered = meta.componentIds.filter((cid) => cid !== productId);
+          if (filtered.length > 0) {
+            nextBundles[bId] = { componentIds: filtered };
+          } else {
+            delete nextBundles[bId];
+          }
+          bundlesChanged = true;
+        }
+      }
+      if (bundlesChanged || nextHidden.length !== config.hidden_product_ids.length) {
+        const value = JSON.stringify({
+          ...config,
+          hidden_product_ids: nextHidden,
+          bundles: nextBundles,
+        });
+        await supabaseAdmin
+          .from('store_settings')
+          .update({ value })
+          .eq('key', OFFERS_CONFIG_KEY);
+      }
+    } catch (cleanupErr) {
+      console.warn('Offers config cleanup warning:', cleanupErr);
+    }
+
+    await revalidateStore();
+
     return { success: true };
   } catch (error: any) {
     console.error('Delete Product Error:', error);

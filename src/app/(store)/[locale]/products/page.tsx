@@ -1,8 +1,11 @@
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
+import Link from 'next/link';
 import styles from '@/app/page.module.css';
 
 import { getProducts } from '@/data/products';
+import { fetchOffersConfig } from '@/lib/offersConfig';
+import { supabase } from '@/lib/supabase';
 import SearchBar from '@/components/SearchBar';
 import SortableProductGrid from '@/components/SortableProductGrid';
 import LocalizedText from '@/components/LocalizedText';
@@ -31,7 +34,12 @@ export default async function ProductsPage({
   if (!isSupportedLocale(locale)) {
     notFound();
   }
-  const products = await getProducts();
+  const [products, visibleBundles, offersConfig] = await Promise.all([
+    getProducts(undefined, { includeBundles: false }),
+    getProducts(undefined, { onlyBundles: true }),
+    fetchOffersConfig(supabase),
+  ]);
+  const showBundlesBanner = offersConfig.bundles_section_enabled && visibleBundles.length > 0;
   
   // Fetch ratings
   const { data: reviews } = await supabaseAdmin
@@ -77,6 +85,34 @@ export default async function ProductsPage({
       <Suspense fallback={null}>
         <SearchBar />
       </Suspense>
+
+      {showBundlesBanner && (
+        <div
+          style={{
+            backgroundColor: '#fbf7ea',
+            border: '1px solid rgba(190, 152, 55, 0.45)',
+            borderRadius: '12px',
+            padding: '14px 20px',
+            marginBottom: 'var(--spacing-xl)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
+          <div>
+            <strong style={{ color: 'var(--color-primary-dark)', fontSize: '1.05rem' }}>
+              {locale === 'en'
+                ? `🎁 Looking for a full routine? Save an extra 5% on ${visibleBundles.length} Bundles!`
+                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي 5% في قسم الباندلز (${visibleBundles.length} عروض)!`}
+            </strong>
+          </div>
+          <Link href="/bundles" className="btn-primary" style={{ whiteSpace: 'nowrap' }}>
+            {locale === 'en' ? 'Shop Bundles & Routines' : 'تصفحي الباندلز والروتينز'}
+          </Link>
+        </div>
+      )}
 
       {products.length === 0 ? (
         <div style={{ textAlign: 'center', padding: 'var(--spacing-3xl) 0', color: 'var(--color-text-light)' }}>

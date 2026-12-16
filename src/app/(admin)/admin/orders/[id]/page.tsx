@@ -1,6 +1,10 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import {
+  expandOrderedBundleComponents,
+  fetchOffersConfig,
+  getBundleComponentIds,
+} from '@/lib/offersConfig';
 import { notFound } from 'next/navigation';
-import { revalidatePath } from 'next/cache';
 import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
 import StatusForm from './StatusForm';
@@ -22,15 +26,40 @@ export default async function AdminOrderDetails({ params }: { params: Promise<{ 
     return notFound();
   }
 
-  // Fetch Order Items
-  const { data: items, error: itemsError } = await supabaseAdmin
-    .from('order_items')
-    .select(`
-      quantity,
-      price_at_time_of_order,
-      products (name, image)
-    `)
-    .eq('order_id', orderId);
+  // Fetch Order Items + offers config for bundle packing details
+  const [{ data: items }, offersConfig] = await Promise.all([
+    supabaseAdmin
+      .from('order_items')
+      .select(`
+        product_id,
+        quantity,
+        price_at_time_of_order,
+        products (name, image)
+      `)
+      .eq('order_id', orderId),
+    fetchOffersConfig(supabaseAdmin),
+  ]);
+
+  const componentIdsNeeded = new Set<number>();
+  for (const item of items || []) {
+    const prodId = Number((item as any).product_id);
+    if (prodId > 0) {
+      for (const cid of getBundleComponentIds(offersConfig, prodId)) {
+        componentIdsNeeded.add(cid);
+      }
+    }
+  }
+
+  const componentNameLookup = new Map<number, string>();
+  if (componentIdsNeeded.size > 0) {
+    const { data: compRows } = await supabaseAdmin
+      .from('products')
+      .select('id, name')
+      .in('id', Array.from(componentIdsNeeded));
+    for (const row of compRows || []) {
+      componentNameLookup.set(row.id, row.name);
+    }
+  }
 
   return (
     <div>
@@ -75,14 +104,39 @@ export default async function AdminOrderDetails({ params }: { params: Promise<{ 
           </thead>
           <tbody>
             {items?.map((item, index) => {
-              // Type workaround since we know the structure from the join
-              const product = item.products as any;
-              
+              const product = (item as any).products as any;
+              const prodId = Number((item as any).product_id);
+              const compIds = prodId > 0 ? getBundleComponentIds(offersConfig, prodId) : [];
+              const expandedComponents =
+                compIds.length > 0
+                  ? expandOrderedBundleComponents(compIds, item.quantity, componentNameLookup)
+                  : [];
+
               return (
                 <tr key={index} style={{ borderBottom: '1px solid var(--color-border)' }}>
-                  <td style={{ padding: 'var(--spacing-md)', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <img src={product?.image || ''} alt={product?.name || ''} style={{ width: '50px', height: '50px', objectFit: 'cover', borderRadius: '4px' }} />
-                    <span style={{ fontWeight: '500' }}>{product?.name || 'منتج غير معروف'}</span>
+                  <td style={{ padding: 'var(--spacing-md)', verticalAlign: 'top' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                      <img src={product?.image || ''} alt={product?.name || ''} style={{ width: '50px', height: '50px', objectFit: 'cover', borderRadius: '4px', flexShrink: 0 }} />
+                      <div>
+                        <div style={{ fontWeight: 600 }}>
+                          {product?.name || 'منتج غير معروف'}
+                          {expandedComponents.length > 0 && (
+                            <span style={{ marginInlineStart: '8px', backgroundColor: '#e8f5e9', color: '#2e7d32', padding: '2px 8px', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700 }}>
+                              باندل 🎁
+                            </span>
+                          )}
+                        </div>
+                        {expandedComponents.length > 0 && (
+                          <ul style={{ margin: '6px 0 0', paddingInlineStart: '18px', fontSize: '0.84rem', color: '#555', lineHeight: 1.5 }}>
+                            {expandedComponents.map((comp) => (
+                              <li key={comp.productId}>
+                                #{comp.productId} {comp.name} <strong>(x{comp.quantity})</strong>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td style={{ padding: 'var(--spacing-md)' }}>{formatPrice(item.price_at_time_of_order)}</td>
                   <td style={{ padding: 'var(--spacing-md)' }}>{item.quantity}</td>

@@ -10,5 +10,11 @@ export async function revalidateStore() {
   revalidatePath('/products')
   revalidatePath('/ar/products')
   revalidatePath('/en/products')
+  revalidatePath('/bundles')
+  revalidatePath('/ar/bundles')
+  revalidatePath('/en/bundles')
+  revalidatePath('/sitemap.xml')
+  revalidatePath('/api/feed/csv')
   revalidatePath('/admin/products')
+  revalidatePath('/admin/bundles')
 }

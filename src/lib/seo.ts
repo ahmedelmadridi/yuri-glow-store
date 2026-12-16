@@ -125,6 +125,7 @@ export function getRootLayoutMetadata(locale: Locale): Metadata {
 export type StaticSeoPageKey =
   | 'home'
   | 'products'
+  | 'bundles'
   | 'about'
   | 'contact'
   | 'privacy-policy'
@@ -162,6 +163,19 @@ const STATIC_PAGE_SEO: Record<
       title: 'Shop All Korean Skincare & Haircare Products',
       description:
         'Browse our complete collection of authentic Korean skincare and haircare products in Egypt, including serums, creams, cleansers, and masks at Yuri Glow.',
+    },
+  },
+  bundles: {
+    path: '/bundles',
+    ar: {
+      title: 'عروض الباندلز والروتينز الكورية (خصم 5% إضافي)',
+      description:
+        'تسوقي روتينات وباندلز العناية بالبشرة والشعر المتكاملة من يوري جلو بخصم 5% إضافي على أسعار القطع الفردية.',
+    },
+    en: {
+      title: 'Skincare & Haircare Bundles & Routines (Extra 5% Off)',
+      description:
+        'Shop curated Korean skincare and haircare bundles and complete routines at Yuri Glow with an extra 5% discount off individual prices.',
     },
   },
   about: {

@@ -15,6 +15,9 @@ import GoogleAdsTracking from '@/components/GoogleAdsTracking';
 import { isSupportedLocale, type Locale } from '@/lib/locale';
 import { getRootLayoutMetadata } from '@/lib/seo';
 import { fontClassNames, getStoreThemeCssVars } from '@/lib/storeTheme';
+import { getProducts } from '@/data/products';
+import { fetchOffersConfig } from '@/lib/offersConfig';
+import { supabase } from '@/lib/supabase';
 import '@/app/globals.css';
 
 export const revalidate = 3600;
@@ -52,7 +55,12 @@ export default async function StoreLocaleLayout({
   }
 
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
-  const cssVars = await getStoreThemeCssVars();
+  const [cssVars, offersConfig, visibleBundles] = await Promise.all([
+    getStoreThemeCssVars(),
+    fetchOffersConfig(supabase),
+    getProducts(undefined, { onlyBundles: true }),
+  ]);
+  const showBundlesNav = offersConfig.bundles_section_enabled && visibleBundles.length > 0;
 
   return (
     <html lang={locale} dir={dir} suppressHydrationWarning style={cssVars}>
@@ -66,9 +74,9 @@ export default async function StoreLocaleLayout({
         <WhatsAppButton />
         <LanguageProvider initialLocale={locale} hasServerLocale={true}>
           <CartProvider>
-            <Header />
+            <Header showBundlesNav={showBundlesNav} />
             <main>{children}</main>
-            <Footer />
+            <Footer showBundlesNav={showBundlesNav} />
           </CartProvider>
         </LanguageProvider>
         <Analytics />

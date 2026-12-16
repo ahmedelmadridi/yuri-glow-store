@@ -34,6 +34,7 @@ export default function CartPage() {
   }, [cartProductIdsKey, syncCartProducts]);
 
   const hasStockIssue = cart.some((item) => {
+    if (item.product.is_available === false) return true;
     const stock = item.product.stock_quantity;
     return stock !== undefined && stock !== null && (stock <= 0 || item.quantity > stock);
   });
@@ -64,7 +65,13 @@ export default function CartPage() {
                 <div className={styles.itemDetails}>
                   <h3 className={styles.itemName}>{product.name}</h3>
                   <div className={styles.itemPrice}>{formatPrice(product.price, locale)}</div>
-                  {item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (
+                  {item.product.is_available === false ? (
+                    <div style={{ color: '#c62828', fontSize: '0.85rem', fontWeight: 600, marginTop: '4px' }}>
+                      {locale === 'en'
+                        ? 'Currently unavailable — please remove this item'
+                        : 'هذا العرض غير متاح حالياً — يرجى إزالته من السلة'}
+                    </div>
+                  ) : item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (
                     item.product.stock_quantity <= 0 ? (
                       <div style={{ color: '#c62828', fontSize: '0.85rem', fontWeight: 600, marginTop: '4px' }}>
                         {locale === 'en' ? 'Out of stock — please remove this item' : 'نفد من المخزون — يرجى إزالة هذا المنتج'}

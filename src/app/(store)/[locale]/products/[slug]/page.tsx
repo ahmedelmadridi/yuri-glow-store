@@ -1,4 +1,4 @@
-import { getProductById, getRelatedProducts, getProducts, getLocalizedProduct } from '@/data/products';
+import { getBundleComponents, getProductById, getRelatedProducts, getProducts, getLocalizedProduct } from '@/data/products';
 import { notFound } from 'next/navigation';
 import { Metadata } from 'next';
 import { supabase } from '@/lib/supabase';
@@ -76,8 +76,13 @@ export default async function ProductDetails({ params }: { params: Promise<{ loc
     notFound();
   }
 
-  // Fetch related products
-  const relatedProducts = await getRelatedProducts(product.category, product.id);
+  // Fetch related products and bundle components (if applicable)
+  const [relatedProducts, bundleComponents] = await Promise.all([
+    getRelatedProducts(product.category, product.id),
+    product.is_bundle && product.bundle_component_ids?.length
+      ? getBundleComponents(product.bundle_component_ids)
+      : Promise.resolve([]),
+  ]);
 
   // Fetch approved reviews
   const { data: reviews } = await supabase
@@ -105,6 +110,7 @@ export default async function ProductDetails({ params }: { params: Promise<{ loc
       <ProductDetailsClient
         product={product}
         relatedProducts={relatedProducts}
+        bundleComponents={bundleComponents}
         reviews={reviews || []}
         calculatedDiscount={calculatedDiscount}
       />

@@ -10,15 +10,27 @@ import {
   aggregateStockItems,
   checkStockAvailability,
   deductStockForItems,
+  loadOffersConfigAdmin,
   restoreStockForItems,
   revalidateInventoryPaths,
   StockProductRow,
 } from '@/lib/inventory';
+import {
+  computeBundleEffectiveStock,
+  expandOrderedBundleComponents,
+  getBundleComponentIds,
+  isBundleProductId,
+  isProductVisibleOnStorefront,
+  type ExpandedOrderComponent,
+  type OffersConfig,
+} from '@/lib/offersConfig';
 
 export interface ProductStockSnapshot {
   id: number;
   price: number;
   stock_quantity: number | null;
+  is_bundle?: boolean;
+  is_available?: boolean;
 }
 
 export interface CreateOrderInput {
@@ -56,22 +68,70 @@ export interface CreateOrderResult {
     name_en: string | null;
     quantity: number;
     price: number;
+    isBundle?: boolean;
+    bundleComponents?: ExpandedOrderComponent[];
   }>;
 }
 
-async function fetchStockSnapshots(productIds: number[]): Promise<ProductStockSnapshot[]> {
+function collectNeededProductIds(productIds: number[], config: OffersConfig): number[] {
+  const allIds = new Set<number>(productIds);
+  for (const id of productIds) {
+    for (const cid of getBundleComponentIds(config, id)) {
+      allIds.add(cid);
+    }
+  }
+  return Array.from(allIds);
+}
+
+async function fetchStockSnapshots(
+  productIds: number[],
+  existingConfig?: OffersConfig
+): Promise<ProductStockSnapshot[]> {
   if (productIds.length === 0) return [];
+  const config = existingConfig || (await loadOffersConfigAdmin());
+  const neededIds = collectNeededProductIds(productIds, config);
+
   const { data, error } = await supabaseAdmin
     .from('products')
     .select('id, price, stock_quantity')
-    .in('id', productIds);
+    .in('id', neededIds);
 
   if (error || !data) return [];
-  return data.map((p) => ({
-    id: p.id,
-    price: p.price,
-    stock_quantity: p.stock_quantity,
-  }));
+
+  const rowMap = new Map(data.map((p) => [p.id, p]));
+  const stockLookup = new Map<number, number | null | undefined>(
+    data.map((p) => [p.id, p.stock_quantity])
+  );
+
+  return productIds
+    .map((id) => {
+      const p = rowMap.get(id);
+      if (!p) {
+        return {
+          id,
+          price: 0,
+          stock_quantity: 0,
+          is_bundle: isBundleProductId(config, id),
+          is_available: false,
+        };
+      }
+      const componentIds = getBundleComponentIds(config, id);
+      const isBundle = componentIds.length > 0;
+      const isAvailable = isProductVisibleOnStorefront(config, id);
+      const effectiveStock = !isAvailable
+        ? 0
+        : isBundle
+          ? computeBundleEffectiveStock(componentIds, stockLookup)
+          : p.stock_quantity;
+
+      return {
+        id: p.id,
+        price: p.price,
+        stock_quantity: effectiveStock,
+        is_bundle: isBundle,
+        is_available: isAvailable,
+      };
+    });
 }
 
 export async function getCartStockSnapshot(
@@ -128,12 +188,14 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     }
 
     const productIds = aggregatedItems.map((i) => i.productId);
+    const offersConfig = await loadOffersConfigAdmin();
+    const allNeededIds = collectNeededProductIds(productIds, offersConfig);
 
-    // 1. Fetch authoritative product prices & live stock from DB
+    // 1. Fetch authoritative product prices & live stock from DB (including bundle components)
     const { data: dbProducts, error: productsError } = await supabaseAdmin
       .from('products')
       .select('id, name, name_en, price, stock_quantity')
-      .in('id', productIds);
+      .in('id', allNeededIds);
 
     if (productsError || !dbProducts) {
       console.error('Fetch products for order error:', productsError);
@@ -150,14 +212,36 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       dbProducts.map((p) => [p.id, p])
     );
 
+    // 1b. Verify all ordered items are currently visible/active on the storefront
+    for (const item of aggregatedItems) {
+      const orderedProduct = productMap.get(item.productId);
+      if (!orderedProduct || !isProductVisibleOnStorefront(offersConfig, item.productId)) {
+        const stockUpdates = await fetchStockSnapshots(productIds, offersConfig);
+        const displayName = orderedProduct
+          ? locale === 'en'
+            ? orderedProduct.name_en || orderedProduct.name
+            : orderedProduct.name
+          : `#${item.productId}`;
+        return {
+          success: false,
+          error:
+            locale === 'en'
+              ? `Offer or product "${displayName}" is currently unavailable. Please remove it from your cart.`
+              : `العرض أو المنتج "${displayName}" غير متاح حالياً. يرجى إزالته من السلة للمتابعة.`,
+          stockUpdates,
+        };
+      }
+    }
+
     // 2. Pre-check stock availability before consuming rate limit
-    const stockCheck = await checkStockAvailability(aggregatedItems, productMap, locale);
+    const stockCheck = await checkStockAvailability(
+      aggregatedItems,
+      productMap,
+      locale,
+      offersConfig
+    );
     if (!stockCheck.available) {
-      const stockUpdates = dbProducts.map((p) => ({
-        id: p.id,
-        price: p.price,
-        stock_quantity: p.stock_quantity,
-      }));
+      const stockUpdates = await fetchStockSnapshots(productIds, offersConfig);
       return {
         success: false,
         error: stockCheck.error,
@@ -165,14 +249,32 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       };
     }
 
-    // 3. Calculate totals using authoritative DB prices
-    const rawSubtotal = aggregatedItems.reduce((sum, item) => {
+    // 3. Calculate totals using authoritative DB prices (coupons do NOT apply to bundles)
+    let bundleSubtotal = 0;
+    let nonBundleSubtotal = 0;
+    for (const item of aggregatedItems) {
       const product = productMap.get(item.productId)!;
-      return sum + product.price * item.quantity;
-    }, 0);
+      const lineTotal = product.price * item.quantity;
+      if (isBundleProductId(offersConfig, item.productId)) {
+        bundleSubtotal += lineTotal;
+      } else {
+        nonBundleSubtotal += lineTotal;
+      }
+    }
+    const rawSubtotal = bundleSubtotal + nonBundleSubtotal;
 
     let appliedCoupon: { code: string; discount: number } | null = null;
     if (input.couponCode && input.couponCode.trim()) {
+      if (nonBundleSubtotal <= 0) {
+        return {
+          success: false,
+          error:
+            locale === 'en'
+              ? 'Coupon codes cannot be applied to bundles and routines.'
+              : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها مخفضة بالفعل.',
+        };
+      }
+
       const couponResult = await validateCoupon(input.couponCode.trim());
       if (couponResult.error || !couponResult.code || !couponResult.discount) {
         return {
@@ -187,9 +289,10 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       appliedCoupon = { code: couponResult.code, discount: couponResult.discount };
     }
 
-    const subtotal = appliedCoupon
-      ? Math.round(rawSubtotal - rawSubtotal * (appliedCoupon.discount / 100))
-      : rawSubtotal;
+    const couponDiscountAmount = appliedCoupon
+      ? Math.round(nonBundleSubtotal * (appliedCoupon.discount / 100))
+      : 0;
+    const subtotal = Math.max(0, rawSubtotal - couponDiscountAmount);
 
     // 4. Load dynamic shipping and payment settings
     const [shipRes, payRes] = await Promise.all([
@@ -309,7 +412,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     // 6. Atomically deduct stock from products
     const deductResult = await deductStockForItems(aggregatedItems, locale);
     if (!deductResult.success) {
-      const stockUpdates = await fetchStockSnapshots(productIds);
+      const stockUpdates = await fetchStockSnapshots(productIds, offersConfig);
       return {
         success: false,
         error: deductResult.error,
@@ -387,6 +490,10 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     const productSlugs = dbProducts.map((p) => createProductSlug(p.name, p.id));
     revalidateInventoryPaths(productSlugs);
 
+    const productNameLookup = new Map<number, string>(
+      dbProducts.map((p) => [p.id, p.name])
+    );
+
     return {
       success: true,
       orderId,
@@ -399,12 +506,18 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       codTitle: paymentSettings.cod_title,
       orderedItems: aggregatedItems.map((item) => {
         const p = productMap.get(item.productId)!;
+        const componentIds = getBundleComponentIds(offersConfig, item.productId);
+        const isBundle = componentIds.length > 0;
+        const bundleComponents = isBundle
+          ? expandOrderedBundleComponents(componentIds, item.quantity, productNameLookup)
+          : undefined;
         return {
           productId: item.productId,
           name: p.name,
           name_en: p.name_en,
           quantity: item.quantity,
           price: p.price,
+          ...(isBundle ? { isBundle: true, bundleComponents } : {}),
         };
       }),
     };

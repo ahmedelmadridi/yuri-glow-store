@@ -3,9 +3,11 @@ import Link from 'next/link';
 import { getProductById } from '@/data/products';
 import { notFound } from 'next/navigation';
 
+export const dynamic = 'force-dynamic';
+
 export default async function AdminEditProductPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
-  const product = await getProductById(parseInt(resolvedParams.id));
+  const product = await getProductById(parseInt(resolvedParams.id), true);
 
   if (!product) {
     notFound();

@@ -3,6 +3,7 @@ export const en = {
   nav: {
     home: 'Home',
     products: 'Products',
+    bundles: 'Bundles & Routines',
     track: 'Track Order',
     about: 'About Us',
     contact: 'Contact Us',

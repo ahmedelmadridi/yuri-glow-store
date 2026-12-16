@@ -2,12 +2,11 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { revalidateStore } from '@/app/actions/revalidate';
 import { upsertProduct } from '@/app/actions/product';
 import { translateProductFields } from '@/app/actions/translate';
 import { Product } from '@/data/products';
-import { compressImage } from '@/utils/imageCompression';
+import { uploadCompressedProductImage } from '@/utils/productImageUpload';
 import productTranslations from '@/data/productTranslations.json';
 
 interface ProductFormProps {
@@ -116,68 +115,27 @@ export default function ProductForm({ initialData }: ProductFormProps) {
 
       // 1. Upload Main Image to Supabase Storage if a new one is selected
       if (imageFile && imageFile.size > 0) {
-        const compressedMain = await compressImage(imageFile, {
-          maxWidth: 1200,
-          maxHeight: 1200,
-          quality: 0.82,
-          targetFormat: 'image/webp',
-        });
-
-        const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.webp`;
-        const filePath = `public/${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('product-images')
-          .upload(filePath, compressedMain.file, {
-            contentType: 'image/webp',
-            upsert: false,
-          });
-
-        if (uploadError) {
-          throw new Error('حدث خطأ أثناء رفع الصورة الأساسية: ' + uploadError.message);
+        try {
+          imageUrl = await uploadCompressedProductImage(imageFile);
+        } catch (uploadErr: any) {
+          throw new Error('حدث خطأ أثناء رفع الصورة الأساسية: ' + uploadErr.message);
         }
-
-        const { data: publicUrlData } = supabase.storage
-          .from('product-images')
-          .getPublicUrl(filePath);
-
-        imageUrl = publicUrlData.publicUrl;
       }
 
       // 2. Upload Gallery Images
       const validGalleryFiles = galleryFiles.filter(f => f.size > 0);
       if (validGalleryFiles.length > 0) {
         const newGalleryUrls: string[] = [];
-        
+
         for (const file of validGalleryFiles) {
-          const compressedGallery = await compressImage(file, {
-            maxWidth: 1200,
-            maxHeight: 1200,
-            quality: 0.82,
-            targetFormat: 'image/webp',
-          });
-
-          const fileName = `gallery_${Math.random().toString(36).substring(2, 15)}_${Date.now()}.webp`;
-          const filePath = `public/${fileName}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('product-images')
-            .upload(filePath, compressedGallery.file, {
-              contentType: 'image/webp',
-              upsert: false,
-            });
-
-          if (uploadError) {
-            throw new Error('حدث خطأ أثناء رفع صور المعرض: ' + uploadError.message);
+          try {
+            const url = await uploadCompressedProductImage(file, 'gallery');
+            newGalleryUrls.push(url);
+          } catch (uploadErr: any) {
+            throw new Error('حدث خطأ أثناء رفع صور المعرض: ' + uploadErr.message);
           }
-
-          const { data: publicUrlData } = supabase.storage
-            .from('product-images')
-            .getPublicUrl(filePath);
-
-          newGalleryUrls.push(publicUrlData.publicUrl);
         }
-        
+
         galleryUrls = newGalleryUrls;
       }
 

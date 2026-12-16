@@ -15,6 +15,9 @@ export type Product = {
   cost_price?: number;
   stock_quantity?: number;
   image: string;
+  is_bundle?: boolean;
+  bundle_component_ids?: number[];
+  is_available?: boolean;
 };
 
 
@@ -27,6 +30,8 @@ export type ProductStockSyncItem = {
   id: number;
   price?: number;
   stock_quantity?: number | null;
+  is_bundle?: boolean;
+  is_available?: boolean;
 };
 
 type CartContextType = {
@@ -188,10 +193,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             : undefined;
         const nextPrice =
           typeof fresh.price === 'number' ? fresh.price : item.product.price;
+        const nextIsBundle =
+          fresh.is_bundle !== undefined ? fresh.is_bundle : item.product.is_bundle;
+        const nextIsAvailable =
+          fresh.is_available !== undefined ? fresh.is_available : item.product.is_available;
 
         if (
           item.product.stock_quantity === nextStock &&
-          item.product.price === nextPrice
+          item.product.price === nextPrice &&
+          item.product.is_bundle === nextIsBundle &&
+          item.product.is_available === nextIsAvailable
         ) {
           return item;
         }
@@ -203,6 +214,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             ...item.product,
             price: nextPrice,
             stock_quantity: nextStock,
+            ...(nextIsBundle !== undefined ? { is_bundle: nextIsBundle } : {}),
+            ...(nextIsAvailable !== undefined ? { is_available: nextIsAvailable } : {}),
           },
         };
       });

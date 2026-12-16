@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
+import Link from 'next/link';
 import styles from '@/app/page.module.css';
 
 // Mock data for featured products
 import { getProducts } from '@/data/products';
+import { fetchOffersConfig } from '@/lib/offersConfig';
+import { supabase } from '@/lib/supabase';
 import ProductCard from '@/components/ProductCard';
 import SearchBar from '@/components/SearchBar';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
@@ -36,8 +39,19 @@ export default async function Home({
     notFound();
   }
   const jsonLdList = buildHomeJsonLd(locale);
-  const allProducts = await getProducts();
-  const inStockProducts = allProducts.filter(p => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0));
+  const [allSingleProducts, bundleProducts, offersConfig] = await Promise.all([
+    getProducts(undefined, { includeBundles: false }),
+    getProducts(undefined, { onlyBundles: true }),
+    fetchOffersConfig(supabase),
+  ]);
+  const showBundlesSection =
+    offersConfig.bundles_section_enabled && bundleProducts.length > 0;
+  const inStockBundles = bundleProducts.filter(
+    (p) => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0)
+  );
+  const featuredBundles = (inStockBundles.length > 0 ? inStockBundles : bundleProducts).slice(0, 6);
+
+  const inStockProducts = allSingleProducts.filter(p => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0));
   let featuredProducts = inStockProducts.slice(0, 6);
 
   // Fetch real best sellers
@@ -107,7 +121,58 @@ export default async function Home({
 
       <ShopByConcern />
 
-      <section className={styles.section} style={{ paddingTop: 0 }}>
+      {showBundlesSection && featuredBundles.length > 0 && (
+        <section
+          className={styles.section}
+          style={{
+            backgroundColor: '#fbf7ea',
+            borderTop: '1px solid rgba(190, 152, 55, 0.25)',
+            borderBottom: '1px solid rgba(190, 152, 55, 0.25)',
+          }}
+        >
+          <div className="container">
+            <div style={{ textAlign: 'center', marginBottom: 'var(--spacing-xl)' }}>
+              <span
+                style={{
+                  display: 'inline-block',
+                  backgroundColor: 'white',
+                  color: 'var(--color-primary-dark)',
+                  border: '1px solid rgba(190, 152, 55, 0.45)',
+                  padding: '5px 14px',
+                  borderRadius: '999px',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                  marginBottom: '10px',
+                }}
+              >
+                {locale === 'en' ? '🎁 Extra 5% Bundle Discount' : '🎁 خصم إضافي 5% عن القطع منفردة'}
+              </span>
+              <h2 className={styles.sectionTitle} style={{ marginBottom: '8px' }}>
+                {locale === 'en' ? 'Curated Bundles & Routines' : 'الباندلز والروتينز المختارة'}
+              </h2>
+              <p style={{ color: 'var(--color-text-light)', margin: 0 }}>
+                {locale === 'en'
+                  ? 'Complete skincare & haircare sets built for real results and extra savings.'
+                  : 'روتينات متكاملة متوافقة المكونات لتوفير أكبر ونتائج أسرع.'}
+              </p>
+            </div>
+            <div className={styles.productGrid}>
+              {featuredBundles.map((bundle) => (
+                <ProductCard key={bundle.id} product={bundle} />
+              ))}
+            </div>
+            <div style={{ textAlign: 'center', marginTop: 'var(--spacing-xl)' }}>
+              <Link href="/bundles" className="btn-primary">
+                {locale === 'en'
+                  ? `View All Bundles & Routines (${bundleProducts.length})`
+                  : `عرض جميع الباندلز والروتينز (${bundleProducts.length})`}
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className={styles.section} style={{ paddingTop: showBundlesSection ? 'var(--spacing-3xl)' : 0 }}>
         <div className="container">
           <h2 className={styles.sectionTitle}>
             <LocalizedText path="home.bestSellers" fallback="الأكثر مبيعاً" />

@@ -1,5 +1,37 @@
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { revalidatePath } from 'next/cache';
+import {
+  defaultOffersConfig,
+  fetchOffersConfig,
+  getBundleComponentIds,
+  type OffersConfig,
+} from '@/lib/offersConfig';
+
+export async function loadOffersConfigAdmin(): Promise<OffersConfig> {
+  try {
+    return await fetchOffersConfig(supabaseAdmin);
+  } catch {
+    return { ...defaultOffersConfig, hidden_product_ids: [], bundles: {} };
+  }
+}
+
+export function expandBundleStockItems(
+  items: StockItemInput[],
+  config: OffersConfig
+): StockItemInput[] {
+  const expanded: StockItemInput[] = [];
+  for (const item of aggregateStockItems(items)) {
+    const componentIds = getBundleComponentIds(config, item.productId);
+    if (componentIds.length > 0) {
+      for (const cid of componentIds) {
+        expanded.push({ productId: cid, quantity: item.quantity });
+      }
+    } else {
+      expanded.push(item);
+    }
+  }
+  return aggregateStockItems(expanded);
+}
 
 export interface StockItemInput {
   productId: number;
@@ -168,9 +200,11 @@ export function formatInsufficientStockMessage(
 export async function checkStockAvailability(
   items: StockItemInput[],
   productMap: Map<number, StockProductRow>,
-  locale: 'ar' | 'en' = 'ar'
+  locale: 'ar' | 'en' = 'ar',
+  config?: OffersConfig
 ): Promise<{ available: boolean; error?: string; insufficientItems: InsufficientStockItem[] }> {
-  const aggregated = aggregateStockItems(items);
+  const effectiveConfig = config || (await loadOffersConfigAdmin());
+  const aggregated = expandBundleStockItems(items, effectiveConfig);
   const insufficientItems: InsufficientStockItem[] = [];
 
   for (const item of aggregated) {
@@ -228,7 +262,8 @@ export async function deductStockForItems(
   items: StockItemInput[],
   locale: 'ar' | 'en' = 'ar'
 ): Promise<StockAdjustmentResult> {
-  const aggregated = aggregateStockItems(items);
+  const config = await loadOffersConfigAdmin();
+  const aggregated = expandBundleStockItems(items, config);
   if (aggregated.length === 0) {
     return {
       success: false,
@@ -301,7 +336,8 @@ export async function deductStockForItems(
 export async function restoreStockForItems(
   items: StockItemInput[]
 ): Promise<{ success: boolean; error?: string }> {
-  const aggregated = aggregateStockItems(items);
+  const config = await loadOffersConfigAdmin();
+  const aggregated = expandBundleStockItems(items, config);
   if (aggregated.length === 0) {
     return { success: true };
   }
@@ -334,13 +370,18 @@ export function revalidateInventoryPaths(productSlugs: string[] = []): void {
     revalidatePath('/products');
     revalidatePath('/ar/products');
     revalidatePath('/en/products');
+    revalidatePath('/bundles');
+    revalidatePath('/ar/bundles');
+    revalidatePath('/en/bundles');
     revalidatePath('/(store)/[locale]/products/[slug]', 'page');
     revalidatePath('/wishlist');
     revalidatePath('/ar/wishlist');
     revalidatePath('/en/wishlist');
+    revalidatePath('/sitemap.xml');
     revalidatePath('/api/feed/csv');
     revalidatePath('/admin');
     revalidatePath('/admin/products');
+    revalidatePath('/admin/bundles');
     revalidatePath('/admin/orders', 'layout');
 
     for (const slug of productSlugs) {

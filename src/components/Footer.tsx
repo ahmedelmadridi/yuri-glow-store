@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLanguage } from '@/context/LanguageContext';
 
-export default function Footer() {
+export default function Footer({ showBundlesNav = false }: { showBundlesNav?: boolean }) {
   const pathname = usePathname();
   const { t } = useLanguage();
 
@@ -19,6 +19,12 @@ export default function Footer() {
         <div style={{ display: 'flex', gap: 'var(--spacing-md)', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', color: 'white' }}>
           <strong>{t('common.quickLinks')}</strong>
           <Link href="/products" style={{ color: 'white', textDecoration: 'none' }}>{t('nav.products')}</Link>
+          {showBundlesNav && (
+            <>
+              <span style={{ color: '#aaa' }}>|</span>
+              <Link href="/bundles" style={{ color: '#f3d27a', textDecoration: 'none', fontWeight: 700 }}>{t('nav.bundles')}</Link>
+            </>
+          )}
           <span style={{ color: '#aaa' }}>|</span>
           <Link href="/about" style={{ color: 'white', textDecoration: 'none' }}>{t('nav.about')}</Link>
           <span style={{ color: '#aaa' }}>|</span>

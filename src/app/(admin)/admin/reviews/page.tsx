@@ -26,7 +26,7 @@ export default async function AdminReviewsPage({
   const enrichedReviews = reviews
     ? await Promise.all(
         reviews.map(async (r) => {
-          const product = await getProductById(r.product_id);
+          const product = await getProductById(r.product_id, true);
           return {
             ...r,
             productName: product?.name || 'منتج غير معروف',
