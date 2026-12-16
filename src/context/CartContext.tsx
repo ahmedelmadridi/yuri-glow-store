@@ -20,7 +20,6 @@ export type Product = {
   is_available?: boolean;
 };
 
-
 export type CartItem = {
   product: Product;
   quantity: number;
@@ -34,9 +33,17 @@ export type ProductStockSyncItem = {
   is_available?: boolean;
 };
 
+const CART_STORAGE_KEY = 'yuri_glow_cart';
+const EXPRESS_STORAGE_KEY = 'yuri_glow_express_item';
+
 type CartContextType = {
   cart: CartItem[];
+  isCartLoaded: boolean;
+  expressItem: CartItem | null;
   addToCart: (product: Product, quantity?: number) => void;
+  startExpressCheckout: (product: Product, quantity?: number) => void;
+  updateExpressQuantity: (quantity: number) => void;
+  clearExpressCheckout: () => void;
   removeFromCart: (productId: number) => void;
   updateQuantity: (productId: number, quantity: number) => void;
   syncCartProducts: (updates: ProductStockSyncItem[]) => void;
@@ -47,102 +54,203 @@ type CartContextType = {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+function fireAddToCartAnalytics(product: Product, quantity: number) {
+  trackMetric(2).catch(console.error);
+  trackCartEvent(product.id, 'add', quantity).catch(console.error);
+
+  sendGAEvent('event', 'add_to_cart', {
+    currency: 'EGP',
+    value: product.price * quantity,
+    items: [
+      {
+        item_id: product.id,
+        item_name: product.name,
+        price: product.price,
+        quantity,
+      },
+    ],
+  });
+
+  import('@/utils/fpixel').then(({ trackEvent }) => {
+    trackEvent('AddToCart', {
+      content_name: product.name,
+      content_ids: [product.id],
+      content_type: 'product',
+      value: product.price * quantity,
+      currency: 'EGP',
+    });
+  });
+
+  import('@/utils/ttpixel').then(({ trackTikTokEvent }) => {
+    trackTikTokEvent('AddToCart', {
+      contents: [
+        {
+          content_id: String(product.id),
+          content_name: product.name,
+          content_type: 'product',
+        },
+      ],
+      value: product.price * quantity,
+      currency: 'EGP',
+    });
+  });
+}
+
+function applyProductSyncToItem(
+  item: CartItem,
+  updateMap: Map<number, ProductStockSyncItem>
+): { item: CartItem; changed: boolean } {
+  const fresh = updateMap.get(item.product.id);
+  if (!fresh) return { item, changed: false };
+
+  const nextStock =
+    fresh.stock_quantity !== undefined && fresh.stock_quantity !== null
+      ? fresh.stock_quantity
+      : undefined;
+  const nextPrice = typeof fresh.price === 'number' ? fresh.price : item.product.price;
+  const nextIsBundle = fresh.is_bundle !== undefined ? fresh.is_bundle : item.product.is_bundle;
+  const nextIsAvailable =
+    fresh.is_available !== undefined ? fresh.is_available : item.product.is_available;
+
+  if (
+    item.product.stock_quantity === nextStock &&
+    item.product.price === nextPrice &&
+    item.product.is_bundle === nextIsBundle &&
+    item.product.is_available === nextIsAvailable
+  ) {
+    return { item, changed: false };
+  }
+
+  return {
+    changed: true,
+    item: {
+      ...item,
+      product: {
+        ...item.product,
+        price: nextPrice,
+        stock_quantity: nextStock,
+        ...(nextIsBundle !== undefined ? { is_bundle: nextIsBundle } : {}),
+        ...(nextIsAvailable !== undefined ? { is_available: nextIsAvailable } : {}),
+      },
+    },
+  };
+}
+
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [expressItem, setExpressItem] = useState<CartItem | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  // Load from local storage on mount
+  // Load cart and pending express-checkout item from storage on mount
   useEffect(() => {
-    const savedCart = localStorage.getItem('yuri_glow_cart');
+    const savedCart = localStorage.getItem(CART_STORAGE_KEY);
     if (savedCart) {
       try {
         setCart(JSON.parse(savedCart));
       } catch (e) {
-        console.error("Failed to parse cart", e);
+        console.error('Failed to parse cart', e);
       }
     }
+
+    try {
+      const savedExpress = sessionStorage.getItem(EXPRESS_STORAGE_KEY);
+      if (savedExpress) {
+        const parsed = JSON.parse(savedExpress) as CartItem;
+        if (parsed?.product?.id && parsed.quantity > 0) {
+          setExpressItem(parsed);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to parse express checkout item', e);
+    }
+
     setIsLoaded(true);
   }, []);
 
-  // Save to local storage on change
+  // Save regular cart to localStorage on change
   useEffect(() => {
     if (isLoaded) {
-      localStorage.setItem('yuri_glow_cart', JSON.stringify(cart));
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     }
   }, [cart, isLoaded]);
 
+  // Save express checkout item to sessionStorage on change
+  useEffect(() => {
+    if (!isLoaded) return;
+    try {
+      if (expressItem) {
+        sessionStorage.setItem(EXPRESS_STORAGE_KEY, JSON.stringify(expressItem));
+      } else {
+        sessionStorage.removeItem(EXPRESS_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore sessionStorage failures
+    }
+  }, [expressItem, isLoaded]);
+
   const addToCart = (product: Product, quantity: number = 1) => {
-    // Track Add To Cart in database (metric counter + per-product event)
-    trackMetric(2).catch(console.error);
-    trackCartEvent(product.id, 'add', quantity).catch(console.error);
+    fireAddToCartAnalytics(product, quantity);
 
-    // Send GA event for add to cart
-    sendGAEvent('event', 'add_to_cart', {
-      currency: 'EGP',
-      value: product.price * quantity,
-      items: [
-        {
-          item_id: product.id,
-          item_name: product.name,
-          price: product.price,
-          quantity: quantity
-        }
-      ]
-    });
-
-    // Send Meta Pixel event for add to cart
-    import('@/utils/fpixel').then(({ trackEvent }) => {
-      trackEvent('AddToCart', {
-        content_name: product.name,
-        content_ids: [product.id],
-        content_type: 'product',
-        value: product.price * quantity,
-        currency: 'EGP',
-      });
-    });
-
-    // Send TikTok Pixel event for add to cart
-    import('@/utils/ttpixel').then(({ trackTikTokEvent }) => {
-      trackTikTokEvent('AddToCart', {
-        contents: [
-          {
-            content_id: String(product.id),
-            content_name: product.name,
-            content_type: 'product',
-          }
-        ],
-        value: product.price * quantity,
-        currency: 'EGP',
-      });
-    });
-
-    setCart(prevCart => {
-      const existingItem = prevCart.find(item => item.product.id === product.id);
-      
-      const maxStock = product.stock_quantity ?? 99; // Default max if not tracked
+    setCart((prevCart) => {
+      const existingItem = prevCart.find((item) => item.product.id === product.id);
+      const maxStock = product.stock_quantity ?? 99;
 
       if (existingItem) {
         const newQuantity = Math.min(maxStock, existingItem.quantity + quantity);
-        return prevCart.map(item =>
-          item.product.id === product.id
-            ? { ...item, quantity: newQuantity }
-            : item
+        return prevCart.map((item) =>
+          item.product.id === product.id ? { ...item, quantity: newQuantity } : item
         );
       }
-      
+
       const initialQuantity = Math.min(maxStock, quantity);
       return [...prevCart, { product, quantity: initialQuantity }];
     });
   };
 
+  const startExpressCheckout = useCallback((product: Product, quantity: number = 1) => {
+    const maxStock = product.stock_quantity ?? 99;
+    const clampedQty = Math.max(1, Math.min(maxStock, Math.round(quantity) || 1));
+    fireAddToCartAnalytics(product, clampedQty);
+
+    const nextExpress: CartItem = { product, quantity: clampedQty };
+    setExpressItem(nextExpress);
+    try {
+      sessionStorage.setItem(EXPRESS_STORAGE_KEY, JSON.stringify(nextExpress));
+    } catch {
+      // Ignore sessionStorage failures
+    }
+  }, []);
+
+  const updateExpressQuantity = useCallback((quantity: number) => {
+    setExpressItem((prev) => {
+      if (!prev) return null;
+      const maxStock = prev.product.stock_quantity ?? 99;
+      const nextQty = Math.max(1, Math.min(maxStock, Math.round(quantity) || 1));
+      const nextExpress: CartItem = { ...prev, quantity: nextQty };
+      try {
+        sessionStorage.setItem(EXPRESS_STORAGE_KEY, JSON.stringify(nextExpress));
+      } catch {
+        // Ignore sessionStorage failures
+      }
+      return nextExpress;
+    });
+  }, []);
+
+  const clearExpressCheckout = useCallback(() => {
+    setExpressItem(null);
+    try {
+      sessionStorage.removeItem(EXPRESS_STORAGE_KEY);
+    } catch {
+      // Ignore sessionStorage failures
+    }
+  }, []);
+
   const removeFromCart = (productId: number) => {
-    // Track remove from cart event in database
     trackCartEvent(productId, 'remove').catch(console.error);
 
-    setCart(prevCart => {
-      const itemToRemove = prevCart.find(item => item.product.id === productId);
+    setCart((prevCart) => {
+      const itemToRemove = prevCart.find((item) => item.product.id === productId);
       if (itemToRemove) {
-        // Send GA event for remove from cart
         sendGAEvent('event', 'remove_from_cart', {
           currency: 'EGP',
           value: itemToRemove.product.price * itemToRemove.quantity,
@@ -151,12 +259,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               item_id: itemToRemove.product.id,
               item_name: itemToRemove.product.name,
               price: itemToRemove.product.price,
-              quantity: itemToRemove.quantity
-            }
-          ]
+              quantity: itemToRemove.quantity,
+            },
+          ],
         });
       }
-      return prevCart.filter(item => item.product.id !== productId);
+      return prevCart.filter((item) => item.product.id !== productId);
     });
   };
 
@@ -165,9 +273,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       removeFromCart(productId);
       return;
     }
-    
-    setCart(prevCart =>
-      prevCart.map(item => {
+
+    setCart((prevCart) =>
+      prevCart.map((item) => {
         if (item.product.id === productId) {
           const maxStock = item.product.stock_quantity ?? 99;
           return { ...item, quantity: Math.min(maxStock, quantity) };
@@ -182,45 +290,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     const updateMap = new Map(updates.map((u) => [u.id, u]));
     setCart((prevCart) => {
-      let changed = false;
+      let anyChanged = false;
       const nextCart = prevCart.map((item) => {
-        const fresh = updateMap.get(item.product.id);
-        if (!fresh) return item;
-
-        const nextStock =
-          fresh.stock_quantity !== undefined && fresh.stock_quantity !== null
-            ? fresh.stock_quantity
-            : undefined;
-        const nextPrice =
-          typeof fresh.price === 'number' ? fresh.price : item.product.price;
-        const nextIsBundle =
-          fresh.is_bundle !== undefined ? fresh.is_bundle : item.product.is_bundle;
-        const nextIsAvailable =
-          fresh.is_available !== undefined ? fresh.is_available : item.product.is_available;
-
-        if (
-          item.product.stock_quantity === nextStock &&
-          item.product.price === nextPrice &&
-          item.product.is_bundle === nextIsBundle &&
-          item.product.is_available === nextIsAvailable
-        ) {
-          return item;
-        }
-
-        changed = true;
-        return {
-          ...item,
-          product: {
-            ...item.product,
-            price: nextPrice,
-            stock_quantity: nextStock,
-            ...(nextIsBundle !== undefined ? { is_bundle: nextIsBundle } : {}),
-            ...(nextIsAvailable !== undefined ? { is_available: nextIsAvailable } : {}),
-          },
-        };
+        const res = applyProductSyncToItem(item, updateMap);
+        if (res.changed) anyChanged = true;
+        return res.item;
       });
+      return anyChanged ? nextCart : prevCart;
+    });
 
-      return changed ? nextCart : prevCart;
+    setExpressItem((prevExpress) => {
+      if (!prevExpress) return null;
+      const res = applyProductSyncToItem(prevExpress, updateMap);
+      return res.changed ? res.item : prevExpress;
     });
   }, []);
 
@@ -229,14 +311,26 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const totalItems = cart.reduce((total, item) => total + item.quantity, 0);
-
-  // Calculate total price directly from numbers
-  const totalPrice = cart.reduce((total, item) => {
-    return total + item.product.price * item.quantity;
-  }, 0);
+  const totalPrice = cart.reduce((total, item) => total + item.product.price * item.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, updateQuantity, syncCartProducts, clearCart, totalItems, totalPrice }}>
+    <CartContext.Provider
+      value={{
+        cart,
+        isCartLoaded: isLoaded,
+        expressItem,
+        addToCart,
+        startExpressCheckout,
+        updateExpressQuantity,
+        clearExpressCheckout,
+        removeFromCart,
+        updateQuantity,
+        syncCartProducts,
+        clearCart,
+        totalItems,
+        totalPrice,
+      }}
+    >
       {children}
     </CartContext.Provider>
   );

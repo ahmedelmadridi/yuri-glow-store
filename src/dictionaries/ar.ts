@@ -80,6 +80,7 @@ export const ar = {
   // Product Details
   product: {
     addToCart: 'أضيفي للسلة 🛍️',
+    buyNow: 'اشتري الآن ⚡',
     addingToCart: 'جاري الإضافة...',
     addedToCart: 'تمت الإضافة بنجاح! ✓',
     outOfStockBtn: 'نفد من المخزون',
@@ -126,6 +127,8 @@ export const ar = {
   // Checkout
   checkout: {
     title: 'إتمام الطلب',
+    expressModeNotice: '⚡ شراء سريع: هذا الطلب للعنصر المختار فقط ولن يحذف منتجات سلتك المحفوظة.',
+    switchToFullCart: 'التبديل إلى كامل السلة',
     shippingData: 'بيانات الشحن',
     fullName: 'الاسم الكامل *',
     phone: 'رقم الهاتف *',

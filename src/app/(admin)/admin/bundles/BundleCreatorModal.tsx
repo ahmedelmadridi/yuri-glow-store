@@ -14,12 +14,14 @@ import BundleComponentPicker from './BundleComponentPicker';
 
 interface BundleCreatorModalProps {
   availableProducts: Product[];
+  defaultDiscountPercent?: number;
   onClose: () => void;
   onCreated: (bundle: Product, nextConfig: OffersConfig) => void;
 }
 
 export default function BundleCreatorModal({
   availableProducts,
+  defaultDiscountPercent = 5,
   onClose,
   onCreated,
 }: BundleCreatorModalProps) {
@@ -37,6 +39,9 @@ export default function BundleCreatorModal({
   const [ingredientsEn, setIngredientsEn] = useState('');
   const [usageEn, setUsageEn] = useState('');
 
+  const [discountPercentStr, setDiscountPercentStr] = useState(() =>
+    String(defaultDiscountPercent)
+  );
   const [priceStr, setPriceStr] = useState('');
   const [originalPriceStr, setOriginalPriceStr] = useState('');
   const [costPriceStr, setCostPriceStr] = useState('');
@@ -62,9 +67,15 @@ export default function BundleCreatorModal({
     [selectedIds, productById]
   );
 
+  const parsedDiscountPct = (() => {
+    const num = Number(discountPercentStr);
+    if (!Number.isFinite(num) || num < 0 || num > 90) return defaultDiscountPercent;
+    return Math.round(num * 10) / 10;
+  })();
+
   const summary = useMemo(
-    () => calculateBundlePricingSummary(selectedProducts),
-    [selectedProducts]
+    () => calculateBundlePricingSummary(selectedProducts, parsedDiscountPct / 100),
+    [selectedProducts, parsedDiscountPct]
   );
 
   useEffect(() => {
@@ -80,7 +91,7 @@ export default function BundleCreatorModal({
   const handleComponentsChange = (nextIds: number[]) => {
     setSelectedIds(nextIds);
     const nextProducts = nextIds.map((id) => productById.get(id)).filter(Boolean) as Product[];
-    const nextSummary = calculateBundlePricingSummary(nextProducts);
+    const nextSummary = calculateBundlePricingSummary(nextProducts, parsedDiscountPct / 100);
 
     if (!category && nextProducts[0]?.category) {
       setCategory(nextProducts[0].category);
@@ -90,6 +101,19 @@ export default function BundleCreatorModal({
       setPriceStr(nextSummary.discountedPrice > 0 ? String(nextSummary.discountedPrice) : '');
       setOriginalPriceStr(nextSummary.originalPrice > 0 ? String(nextSummary.originalPrice) : '');
       setCostPriceStr(nextProducts.length > 0 ? String(nextSummary.totalCost) : '');
+    }
+  };
+
+  const handleDiscountChange = (val: string) => {
+    setDiscountPercentStr(val);
+    const num = Number(val);
+    const effective =
+      val !== '' && Number.isFinite(num) && num >= 0 && num <= 90
+        ? Math.round(num * 10) / 10
+        : defaultDiscountPercent;
+    if (isAutoPricing && selectedProducts.length > 0) {
+      const nextSummary = calculateBundlePricingSummary(selectedProducts, effective / 100);
+      setPriceStr(nextSummary.discountedPrice > 0 ? String(nextSummary.discountedPrice) : '');
     }
   };
 
@@ -199,6 +223,7 @@ export default function BundleCreatorModal({
         image: imageUrl,
         gallery_images: galleryUrls.length > 0 ? galleryUrls : null,
         componentIds: selectedIds,
+        discountPercent: parsedDiscountPct,
         startHidden,
       });
 
@@ -257,7 +282,7 @@ export default function BundleCreatorModal({
               + إضافة باندل / روتين جديد 🎁
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#666' }}>
-              يتم ربط المخزون تلقائياً بالمكونات المختارة، وحساب خصم 5% مقرباً لأقرب 0 أو 5، واستثناء الباندل من الكوبونات.
+              يتم ربط المخزون تلقائياً بالمكونات المختارة، وحساب الخصم ({parsedDiscountPct}%) مقرباً لأقرب 0 أو 5، واستثناء الباندل من الكوبونات.
             </p>
           </div>
           <button
@@ -331,11 +356,26 @@ export default function BundleCreatorModal({
                   cursor: selectedProducts.length === 0 ? 'not-allowed' : 'pointer',
                 }}
               >
-                إعادة ضبط (-5% لأقرب 0/5)
+                إعادة ضبط (-{parsedDiscountPct}% لأقرب 0/5)
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '10px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>
+                  نسبة الخصم (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={90}
+                  step="0.5"
+                  value={discountPercentStr}
+                  onChange={(e) => handleDiscountChange(e.target.value)}
+                  style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '1px solid #ccc' }}
+                />
+              </div>
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>
                   سعر الباندل (بعد الخصم) *

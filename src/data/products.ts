@@ -38,6 +38,7 @@ export interface Product {
   created_at?: string;
   is_bundle?: boolean;
   bundle_component_ids?: number[];
+  bundle_discount_percent?: number;
   is_hidden?: boolean;
 }
 

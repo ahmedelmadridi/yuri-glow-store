@@ -36,7 +36,7 @@ export default function BundlesGridClient({ bundles }: BundlesGridClientProps) {
     return [...byCat].sort((a, b) => {
       if (sortOption === 'price_asc') return a.price - b.price;
       if (sortOption === 'price_desc') return b.price - a.price;
-      return a.id - b.id;
+      return 0;
     });
   }, [bundles, selectedCategory, sortOption]);
 

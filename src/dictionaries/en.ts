@@ -80,6 +80,7 @@ export const en = {
   // Product Details
   product: {
     addToCart: 'Add to Cart 🛍️',
+    buyNow: 'Buy Now ⚡',
     addingToCart: 'Adding...',
     addedToCart: 'Added Successfully! ✓',
     outOfStockBtn: 'Out of Stock',
@@ -126,6 +127,8 @@ export const en = {
   // Checkout
   checkout: {
     title: 'Checkout',
+    expressModeNotice: '⚡ Express Checkout: Ordering this item only — your saved cart stays untouched.',
+    switchToFullCart: 'Switch to full cart',
     shippingData: 'Shipping Details',
     fullName: 'Full Name *',
     phone: 'Phone Number *',

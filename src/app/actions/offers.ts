@@ -3,13 +3,18 @@
 import { requireAdmin } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import {
+  DEFAULT_BUNDLE_DISCOUNT_PERCENT,
   OFFERS_CONFIG_KEY,
   calculateBundlePricingSummary,
   enrichAndFilterProducts,
   evaluateBundlePriceSyncDiff,
   fetchOffersConfig,
   getBundleComponentIds,
+  getEffectiveBundleDiscountPercent,
+  hasCustomBundleDiscount,
   isBundleProductId,
+  normalizeBundleOrderIds,
+  normalizeDiscountPercent,
   type BundlePriceSyncDiff,
   type OffersConfig,
 } from '@/lib/offersConfig';
@@ -26,7 +31,8 @@ function deriveCategoryEn(category: string): string {
 async function resolveValidatedComponents(
   componentIds: number[],
   config: OffersConfig,
-  excludeProductId?: number
+  excludeProductId?: number,
+  discountPercent: number = config.default_bundle_discount_percent ?? DEFAULT_BUNDLE_DISCOUNT_PERCENT
 ): Promise<{
   cleanIds: number[];
   summary: ReturnType<typeof calculateBundlePricingSummary>;
@@ -63,9 +69,10 @@ async function resolveValidatedComponents(
   }
 
   const orderedComponents = cleanIds.map((cid) => byId.get(cid)!);
+  const normalizedPct = normalizeDiscountPercent(discountPercent) ?? DEFAULT_BUNDLE_DISCOUNT_PERCENT;
   return {
     cleanIds,
-    summary: calculateBundlePricingSummary(orderedComponents),
+    summary: calculateBundlePricingSummary(orderedComponents, normalizedPct / 100),
   };
 }
 
@@ -205,6 +212,7 @@ export interface CreateBundleOfferInput {
   image: string;
   gallery_images?: string[] | null;
   componentIds: number[];
+  discountPercent?: number | null;
   startHidden?: boolean;
 }
 
@@ -232,7 +240,14 @@ export async function createBundleOffer(
     }
 
     const config = await fetchOffersConfig(supabaseAdmin);
-    const { cleanIds, summary } = await resolveValidatedComponents(input.componentIds, config);
+    const customPct = normalizeDiscountPercent(input.discountPercent);
+    const effectiveDiscountPct = customPct ?? config.default_bundle_discount_percent;
+    const { cleanIds, summary } = await resolveValidatedComponents(
+      input.componentIds,
+      config,
+      undefined,
+      effectiveDiscountPct
+    );
 
     const originalPriceRaw = input.original_price != null ? Math.round(Number(input.original_price)) : summary.originalPrice;
     const originalPrice = originalPriceRaw > price ? originalPriceRaw : summary.originalPrice > price ? summary.originalPrice : null;
@@ -275,13 +290,23 @@ export async function createBundleOffer(
       hiddenSet.delete(savedProduct.id);
     }
 
+    const shouldStoreCustomPct =
+      customPct !== undefined && customPct !== config.default_bundle_discount_percent;
+
+    const nextBundlesMap = {
+      ...config.bundles,
+      [String(savedProduct.id)]: {
+        componentIds: cleanIds,
+        ...(shouldStoreCustomPct ? { discountPercent: customPct } : {}),
+      },
+    };
+    const nextAllBundleIds = Object.keys(nextBundlesMap).map(Number);
+
     const nextConfig: OffersConfig = {
       ...config,
       hidden_product_ids: Array.from(hiddenSet).sort((a, b) => a - b),
-      bundles: {
-        ...config.bundles,
-        [String(savedProduct.id)]: { componentIds: cleanIds },
-      },
+      bundle_order: normalizeBundleOrderIds(nextAllBundleIds, config.bundle_order),
+      bundles: nextBundlesMap,
     };
 
     try {
@@ -298,6 +323,7 @@ export async function createBundleOffer(
       stock_quantity: summary.effectiveStock,
       is_bundle: true,
       bundle_component_ids: cleanIds,
+      bundle_discount_percent: effectiveDiscountPct,
       is_hidden: shouldHide,
     };
 
@@ -312,6 +338,7 @@ export interface BundlePricingSyncOptions {
   price?: number;
   original_price?: number | null;
   cost_price?: number;
+  discountPercent?: number | null;
 }
 
 export async function updateBundleComponents(
@@ -327,10 +354,22 @@ export async function updateBundleComponents(
   await requireAdmin();
   try {
     const config = await fetchOffersConfig(supabaseAdmin);
+    const existingMeta = config.bundles[String(bundleProductId)];
+
+    let nextCustomPct = existingMeta?.discountPercent;
+    if (syncPricing && 'discountPercent' in syncPricing) {
+      nextCustomPct =
+        syncPricing.discountPercent === null
+          ? undefined
+          : normalizeDiscountPercent(syncPricing.discountPercent);
+    }
+
+    const effectiveDiscountPct = nextCustomPct ?? config.default_bundle_discount_percent;
     const { cleanIds, summary } = await resolveValidatedComponents(
       componentIds,
       config,
-      bundleProductId
+      bundleProductId,
+      effectiveDiscountPct
     );
 
     const productUpdate: Record<string, any> = {
@@ -368,11 +407,17 @@ export async function updateBundleComponents(
       throw new Error('لم يتم العثور على الباندل لتحديثه.');
     }
 
+    const shouldKeepCustom =
+      nextCustomPct !== undefined && nextCustomPct !== config.default_bundle_discount_percent;
+
     const nextConfig: OffersConfig = {
       ...config,
       bundles: {
         ...config.bundles,
-        [String(bundleProductId)]: { componentIds: cleanIds },
+        [String(bundleProductId)]: {
+          componentIds: cleanIds,
+          ...(shouldKeepCustom ? { discountPercent: nextCustomPct } : {}),
+        },
       },
     };
     await saveOffersConfig(nextConfig);
@@ -384,6 +429,7 @@ export async function updateBundleComponents(
       stock_quantity: summary.effectiveStock,
       is_bundle: true,
       bundle_component_ids: cleanIds,
+      bundle_discount_percent: getEffectiveBundleDiscountPercent(nextConfig, bundleProductId),
       is_hidden: nextConfig.hidden_product_ids.includes(bundleProductId),
     };
 
@@ -391,6 +437,95 @@ export async function updateBundleComponents(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+}
+
+async function recalculateBundlesInDb(
+  config: OffersConfig,
+  targetBundleIds?: number[]
+): Promise<{
+  syncedDiffs: BundlePriceSyncDiff[];
+  skippedCount: number;
+  bundles: Product[];
+}> {
+  const { data: rawRows, error } = await supabaseAdmin
+    .from('products')
+    .select('*')
+    .order('id', { ascending: true });
+
+  if (error || !rawRows) {
+    throw new Error(error?.message || 'تعذر قراءة المنتجات لإعادة الاحتساب.');
+  }
+
+  const rowMap = new Map(rawRows.map((row) => [row.id, row]));
+  const allBundleIds = Object.keys(config.bundles).map(Number);
+  const idsToProcess =
+    targetBundleIds !== undefined
+      ? Array.from(
+          new Set(
+            targetBundleIds
+              .map(Number)
+              .filter((id) => Number.isInteger(id) && isBundleProductId(config, id))
+          )
+        )
+      : allBundleIds;
+
+  const syncedDiffs: BundlePriceSyncDiff[] = [];
+  let skippedCount = 0;
+  let dbChanged = false;
+
+  for (const bundleId of idsToProcess) {
+    const bundleRow = rowMap.get(bundleId);
+    if (!bundleRow) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const compIds = getBundleComponentIds(config, bundleId);
+    const effectiveDiscount = getEffectiveBundleDiscountPercent(config, bundleId);
+    const diff = evaluateBundlePriceSyncDiff(bundleRow, compIds, rowMap, effectiveDiscount);
+    if (diff.missingComponents || diff.nextPrice <= 0) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const stockChanged = Number(bundleRow.stock_quantity ?? 0) !== diff.effectiveStock;
+    if (!diff.hasPriceOrCostChange && !stockChanged) {
+      continue;
+    }
+
+    const updatePayload = {
+      price: diff.nextPrice,
+      original_price: diff.nextOriginalPrice,
+      cost_price: diff.nextCostPrice,
+      stock_quantity: diff.effectiveStock,
+    };
+
+    const { error: updateErr } = await supabaseAdmin
+      .from('products')
+      .update(updatePayload)
+      .eq('id', bundleId);
+
+    if (updateErr) {
+      throw new Error(`فشل تحديث الباندل #${bundleId}: ${updateErr.message}`);
+    }
+
+    Object.assign(bundleRow, updatePayload);
+    dbChanged = true;
+    if (diff.hasPriceOrCostChange) {
+      syncedDiffs.push(diff);
+    }
+  }
+
+  if (dbChanged) {
+    await revalidateStore();
+  }
+
+  const bundles = enrichAndFilterProducts(rawRows, config, {
+    includeHidden: true,
+    onlyBundles: true,
+  }) as Product[];
+
+  return { syncedDiffs, skippedCount, bundles };
 }
 
 export async function syncBundlePricesFromComponents(
@@ -406,82 +541,11 @@ export async function syncBundlePricesFromComponents(
 }> {
   await requireAdmin();
   try {
-    const [{ data: rawRows, error }, config] = await Promise.all([
-      supabaseAdmin.from('products').select('*').order('id', { ascending: true }),
-      fetchOffersConfig(supabaseAdmin),
-    ]);
-
-    if (error || !rawRows) {
-      throw new Error(error?.message || 'تعذر قراءة المنتجات للمزامنة.');
-    }
-
-    const rowMap = new Map(rawRows.map((row) => [row.id, row]));
-    const allBundleIds = Object.keys(config.bundles).map(Number);
-    const idsToProcess =
-      targetBundleIds && targetBundleIds.length > 0
-        ? Array.from(
-            new Set(
-              targetBundleIds
-                .map(Number)
-                .filter((id) => Number.isInteger(id) && isBundleProductId(config, id))
-            )
-          )
-        : allBundleIds;
-
-    const syncedDiffs: BundlePriceSyncDiff[] = [];
-    let skippedCount = 0;
-    let dbChanged = false;
-
-    for (const bundleId of idsToProcess) {
-      const bundleRow = rowMap.get(bundleId);
-      if (!bundleRow) {
-        skippedCount += 1;
-        continue;
-      }
-
-      const compIds = getBundleComponentIds(config, bundleId);
-      const diff = evaluateBundlePriceSyncDiff(bundleRow, compIds, rowMap);
-      if (diff.missingComponents || diff.nextPrice <= 0) {
-        skippedCount += 1;
-        continue;
-      }
-
-      const stockChanged = Number(bundleRow.stock_quantity ?? 0) !== diff.effectiveStock;
-      if (!diff.hasPriceOrCostChange && !stockChanged) {
-        continue;
-      }
-
-      const updatePayload = {
-        price: diff.nextPrice,
-        original_price: diff.nextOriginalPrice,
-        cost_price: diff.nextCostPrice,
-        stock_quantity: diff.effectiveStock,
-      };
-
-      const { error: updateErr } = await supabaseAdmin
-        .from('products')
-        .update(updatePayload)
-        .eq('id', bundleId);
-
-      if (updateErr) {
-        throw new Error(`فشل تحديث الباندل #${bundleId}: ${updateErr.message}`);
-      }
-
-      Object.assign(bundleRow, updatePayload);
-      dbChanged = true;
-      if (diff.hasPriceOrCostChange) {
-        syncedDiffs.push(diff);
-      }
-    }
-
-    if (dbChanged) {
-      await revalidateStore();
-    }
-
-    const bundles = enrichAndFilterProducts(rawRows, config, {
-      includeHidden: true,
-      onlyBundles: true,
-    }) as Product[];
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const { syncedDiffs, skippedCount, bundles } = await recalculateBundlesInDb(
+      config,
+      targetBundleIds
+    );
 
     return {
       success: true,
@@ -491,6 +555,142 @@ export async function syncBundlePricesFromComponents(
       bundles,
       config,
     };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateGlobalBundleDiscountPercent(
+  percent: number,
+  applyToCustomBundles: boolean = false
+): Promise<{
+  success: boolean;
+  updatedCount?: number;
+  config?: OffersConfig;
+  bundles?: Product[];
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const normalized = normalizeDiscountPercent(percent);
+    if (normalized === undefined) {
+      throw new Error('يرجى إدخال نسبة خصم صحيحة بين 0% و 90%.');
+    }
+
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const nextBundles: OffersConfig['bundles'] = {};
+    const targetIds: number[] = [];
+
+    for (const [key, meta] of Object.entries(config.bundles)) {
+      const id = Number(key);
+      if (applyToCustomBundles) {
+        nextBundles[key] = { componentIds: meta.componentIds };
+        targetIds.push(id);
+      } else {
+        const hadCustom = hasCustomBundleDiscount(config, id);
+        nextBundles[key] = { ...meta };
+        if (!hadCustom) {
+          targetIds.push(id);
+        }
+      }
+    }
+
+    const nextConfig: OffersConfig = {
+      ...config,
+      default_bundle_discount_percent: normalized,
+      bundles: nextBundles,
+    };
+
+    await saveOffersConfig(nextConfig);
+    const { syncedDiffs, bundles } = await recalculateBundlesInDb(nextConfig, targetIds);
+    await revalidateStore();
+
+    return {
+      success: true,
+      updatedCount: syncedDiffs.length,
+      config: nextConfig,
+      bundles,
+    };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateSingleBundleDiscountPercent(
+  bundleId: number,
+  customPercent: number | null
+): Promise<{
+  success: boolean;
+  config?: OffersConfig;
+  bundles?: Product[];
+  bundle?: Product;
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const existingMeta = config.bundles[String(bundleId)];
+    if (!existingMeta) {
+      throw new Error(`الباندل #${bundleId} غير مسجل كمجموعة.`);
+    }
+
+    let nextPct: number | undefined;
+    if (customPercent !== null) {
+      const normalized = normalizeDiscountPercent(customPercent);
+      if (normalized === undefined) {
+        throw new Error('يرجى إدخال نسبة خصم صحيحة بين 0% و 90%.');
+      }
+      if (normalized !== config.default_bundle_discount_percent) {
+        nextPct = normalized;
+      }
+    }
+
+    const nextConfig: OffersConfig = {
+      ...config,
+      bundles: {
+        ...config.bundles,
+        [String(bundleId)]: {
+          componentIds: existingMeta.componentIds,
+          ...(nextPct !== undefined ? { discountPercent: nextPct } : {}),
+        },
+      },
+    };
+
+    await saveOffersConfig(nextConfig);
+    const { bundles } = await recalculateBundlesInDb(nextConfig, [bundleId]);
+    await revalidateStore();
+
+    const bundle = bundles.find((b) => b.id === bundleId);
+    return { success: true, config: nextConfig, bundles, bundle };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateBundlesOrder(
+  orderedBundleIds: number[]
+): Promise<{
+  success: boolean;
+  config?: OffersConfig;
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const allBundleIds = Object.keys(config.bundles).map(Number);
+    const cleanOrder = normalizeBundleOrderIds(
+      allBundleIds,
+      (orderedBundleIds || []).map(Number)
+    );
+
+    const nextConfig: OffersConfig = {
+      ...config,
+      bundle_order: cleanOrder,
+    };
+
+    await saveOffersConfig(nextConfig);
+    await revalidateStore();
+    return { success: true, config: nextConfig };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

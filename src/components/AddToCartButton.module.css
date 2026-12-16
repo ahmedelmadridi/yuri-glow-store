@@ -1,8 +1,14 @@
+.wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: var(--spacing-xl);
+}
+
 .container {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: var(--spacing-md);
-  margin-top: var(--spacing-xl);
 }
 
 .quantityControl {
@@ -11,6 +17,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
   overflow: hidden;
+  background-color: var(--color-white);
 }
 
 .qtyBtn {
@@ -44,4 +51,27 @@
 
 .added:hover {
   background-color: var(--color-success);
+}
+
+.buyNowBtn {
+  width: 100%;
+  background-color: var(--color-text);
+  color: var(--color-bg);
+  border: 1px solid var(--color-text);
+  border-radius: var(--border-radius);
+  padding: 13px 20px;
+  font-size: 1rem;
+  font-weight: 700;
+  font-family: var(--font-body);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.buyNowBtn:hover {
+  background-color: #1c2017;
+  transform: translateY(-1px);
 }

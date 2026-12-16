@@ -1,9 +1,12 @@
 "use client";
 
+import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Product, getLocalizedProduct } from '@/data/products';
 import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { localizeStorePath } from '@/lib/locale';
 import { formatPrice } from '@/utils/format';
 import styles from './ProductCard.module.css';
 import WishlistButton from './WishlistButton';
@@ -14,8 +17,10 @@ interface ProductCardProps {
 }
 
 export default function ProductCard({ product: rawProduct }: ProductCardProps) {
-  const { addToCart } = useCart();
+  const { addToCart, startExpressCheckout } = useCart();
   const { t, locale } = useLanguage();
+  const router = useRouter();
+  const [justAdded, setJustAdded] = useState(false);
   const product = getLocalizedProduct(rawProduct, locale);
 
   // Calculate discount percentage automatically
@@ -24,21 +29,31 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
     calculatedDiscount = Math.round(((product.original_price - product.price) / product.original_price) * 100);
   }
 
-  const isOutOfStock = product.stock_quantity !== undefined && product.stock_quantity !== null && product.stock_quantity <= 0;
+  const isOutOfStock =
+    product.stock_quantity !== undefined &&
+    product.stock_quantity !== null &&
+    product.stock_quantity <= 0;
 
   const handleAddToCart = (e: React.MouseEvent) => {
-    e.preventDefault(); // Prevent navigating to the link
+    e.preventDefault();
     if (isOutOfStock) return;
     addToCart(rawProduct, 1);
-    
-    alert(locale === 'en' ? 'Product added to cart!' : 'تم إضافة المنتج للسلة بنجاح!');
+    setJustAdded(true);
+    setTimeout(() => setJustAdded(false), 1800);
+  };
+
+  const handleQuickBuy = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (isOutOfStock) return;
+    startExpressCheckout(rawProduct, 1);
+    router.push(localizeStorePath(locale, '/checkout?mode=express'));
   };
 
   return (
     <div className={`${styles.productCard} ${isOutOfStock ? styles.outOfStockCard : ''}`}>
       <Link href={`/products/${createProductSlug(rawProduct.name, product.id)}`} className={styles.productImageWrapper}>
         <img src={product.image} alt={product.name} className={`${styles.productImage} ${isOutOfStock ? styles.dimmedImage : ''}`} />
-        
+
         {isOutOfStock ? (
           <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', backgroundColor: 'rgba(0,0,0,0.7)', color: 'white', padding: '8px 16px', borderRadius: '4px', fontWeight: 'bold', fontSize: '1.2rem', zIndex: 10, whiteSpace: 'nowrap' }}>
             {t('common.outOfStock')}
@@ -88,20 +103,35 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
             <Link href={`/products/${createProductSlug(rawProduct.name, product.id)}`} className={styles.detailsBtn}>
               {locale === 'en' ? 'Details' : 'التفاصيل'}
             </Link>
-            <button 
-              onClick={handleAddToCart} 
-              className={styles.addToCartBtn} 
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              className={`${styles.addToCartBtn} ${justAdded ? styles.addToCartBtnAdded : ''}`}
               aria-label={t('product.addToCart')}
+              title={justAdded ? t('product.addedToCart') : t('product.addToCart')}
               disabled={isOutOfStock}
               style={{ opacity: isOutOfStock ? 0.5 : 1, cursor: isOutOfStock ? 'not-allowed' : 'pointer' }}
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="9" cy="21" r="1"></circle>
-                <circle cx="20" cy="21" r="1"></circle>
-                <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
-              </svg>
+              {justAdded ? (
+                <span style={{ fontWeight: 800, fontSize: '1rem' }}>✓</span>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="9" cy="21" r="1"></circle>
+                  <circle cx="20" cy="21" r="1"></circle>
+                  <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
+                </svg>
+              )}
             </button>
           </div>
+          {!isOutOfStock && (
+            <button
+              type="button"
+              onClick={handleQuickBuy}
+              className={styles.quickBuyBtn}
+            >
+              {t('product.buyNow')}
+            </button>
+          )}
         </div>
       </div>
     </div>

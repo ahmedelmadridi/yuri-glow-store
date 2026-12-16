@@ -115,25 +115,28 @@ export default function ProductDetailsClient({
             )}
           </div>
 
-          {rawProduct.is_bundle && (
-            <div
-              style={{
-                backgroundColor: '#fbf7ea',
-                border: '1px solid rgba(190, 152, 55, 0.45)',
-                color: '#6e5822',
-                borderRadius: '8px',
-                padding: '10px 14px',
-                fontSize: '0.9rem',
-                marginBottom: 'var(--spacing-md)',
-                lineHeight: 1.5,
-              }}
-            >
-              <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض مجموعة توفير:'}</strong>{' '}
-              {locale === 'en'
-                ? 'Already discounted ~5% on top of individual prices (coupon codes do not apply to bundles).'
-                : 'مخفض بالفعل بخصم إضافي ~5% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على مجموعات العناية والروتين).'}
-            </div>
-          )}
+          {rawProduct.is_bundle && (() => {
+            const effectivePct = rawProduct.bundle_discount_percent ?? calculatedDiscount ?? 5;
+            return (
+              <div
+                style={{
+                  backgroundColor: '#fbf7ea',
+                  border: '1px solid rgba(190, 152, 55, 0.45)',
+                  color: '#6e5822',
+                  borderRadius: '8px',
+                  padding: '10px 14px',
+                  fontSize: '0.9rem',
+                  marginBottom: 'var(--spacing-md)',
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض مجموعة توفير:'}</strong>{' '}
+                {locale === 'en'
+                  ? `Already discounted ~${effectivePct}% on top of individual prices (coupon codes do not apply to bundles).`
+                  : `مخفض بالفعل بخصم إضافي ~${effectivePct}% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على مجموعات العناية والروتين).`}
+              </div>
+            );
+          })()}
           
           {/* Stock Indicator */}
           {product.stock_quantity !== undefined && product.stock_quantity !== null && product.stock_quantity > 0 && (

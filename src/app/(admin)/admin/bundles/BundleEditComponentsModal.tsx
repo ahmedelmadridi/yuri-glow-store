@@ -13,6 +13,8 @@ import BundleComponentPicker from './BundleComponentPicker';
 interface BundleEditComponentsModalProps {
   bundle: Product;
   availableProducts: Product[];
+  defaultDiscountPercent?: number;
+  initialCustomDiscount?: number;
   onClose: () => void;
   onUpdated: (updatedBundle: Product, nextConfig: OffersConfig) => void;
 }
@@ -20,6 +22,8 @@ interface BundleEditComponentsModalProps {
 export default function BundleEditComponentsModal({
   bundle,
   availableProducts,
+  defaultDiscountPercent = 5,
+  initialCustomDiscount,
   onClose,
   onUpdated,
 }: BundleEditComponentsModalProps) {
@@ -27,6 +31,9 @@ export default function BundleEditComponentsModal({
     () => bundle.bundle_component_ids || []
   );
   const [syncPricesAndCost, setSyncPricesAndCost] = useState(true);
+  const [discountPercentStr, setDiscountPercentStr] = useState(() =>
+    String(initialCustomDiscount ?? defaultDiscountPercent)
+  );
   const [priceStr, setPriceStr] = useState(() => String(bundle.price));
   const [originalPriceStr, setOriginalPriceStr] = useState(() =>
     bundle.original_price ? String(bundle.original_price) : ''
@@ -34,6 +41,12 @@ export default function BundleEditComponentsModal({
   const [costPriceStr, setCostPriceStr] = useState(() => String(bundle.cost_price ?? 0));
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const parsedDiscountPct = (() => {
+    const num = Number(discountPercentStr);
+    if (!Number.isFinite(num) || num < 0 || num > 90) return defaultDiscountPercent;
+    return Math.round(num * 10) / 10;
+  })();
 
   const productById = useMemo(
     () => new Map(availableProducts.map((p) => [p.id, p])),
@@ -46,19 +59,32 @@ export default function BundleEditComponentsModal({
   );
 
   const summary = useMemo(
-    () => calculateBundlePricingSummary(selectedProducts),
-    [selectedProducts]
+    () => calculateBundlePricingSummary(selectedProducts, parsedDiscountPct / 100),
+    [selectedProducts, parsedDiscountPct]
   );
 
   const handleComponentsChange = (nextIds: number[]) => {
     setSelectedIds(nextIds);
     const nextProducts = nextIds.map((id) => productById.get(id)).filter(Boolean) as Product[];
-    const nextSummary = calculateBundlePricingSummary(nextProducts);
+    const nextSummary = calculateBundlePricingSummary(nextProducts, parsedDiscountPct / 100);
 
     if (syncPricesAndCost) {
       setPriceStr(nextSummary.discountedPrice > 0 ? String(nextSummary.discountedPrice) : '');
       setOriginalPriceStr(nextSummary.originalPrice > 0 ? String(nextSummary.originalPrice) : '');
       setCostPriceStr(nextProducts.length > 0 ? String(nextSummary.totalCost) : '0');
+    }
+  };
+
+  const handleDiscountChange = (val: string) => {
+    setDiscountPercentStr(val);
+    const num = Number(val);
+    const effective =
+      val !== '' && Number.isFinite(num) && num >= 0 && num <= 90
+        ? Math.round(num * 10) / 10
+        : defaultDiscountPercent;
+    if (syncPricesAndCost && selectedProducts.length > 0) {
+      const nextSummary = calculateBundlePricingSummary(selectedProducts, effective / 100);
+      setPriceStr(nextSummary.discountedPrice > 0 ? String(nextSummary.discountedPrice) : '');
     }
   };
 
@@ -94,6 +120,7 @@ export default function BundleEditComponentsModal({
             price: Math.round(numericPrice),
             original_price: originalPriceStr ? Math.round(Number(originalPriceStr)) : null,
             cost_price: Math.max(0, Math.round(Number(costPriceStr) || 0)),
+            discountPercent: parsedDiscountPct,
           }
         : { syncPricesAndCost: false }
     );
@@ -228,12 +255,24 @@ export default function BundleEditComponentsModal({
                   cursor: selectedProducts.length === 0 ? 'not-allowed' : 'pointer',
                 }}
               >
-                حساب مقترح (-5% لأقرب 0/5)
+                حساب مقترح (-{parsedDiscountPct}% لأقرب 0/5)
               </button>
             </div>
 
             {syncPricesAndCost && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>نسبة الخصم (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    step="0.5"
+                    value={discountPercentStr}
+                    onChange={(e) => handleDiscountChange(e.target.value)}
+                    style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #ccc' }}
+                  />
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>السعر الجديد *</label>
                   <input

@@ -168,14 +168,14 @@ const STATIC_PAGE_SEO: Record<
   bundles: {
     path: '/bundles',
     ar: {
-      title: 'مجموعات العناية والروتين الكورية (خصم 5% إضافي)',
+      title: 'مجموعات العناية والروتين الكورية (خصم إضافي)',
       description:
-        'تسوقي مجموعات العناية والروتين الكورية المتكاملة (باندلز وروتينز) من يوري جلو بخصم 5% إضافي على أسعار القطع الفردية.',
+        'تسوقي مجموعات العناية والروتين الكورية المتكاملة (باندلز وروتينز) من يوري جلو بخصم إضافي على أسعار القطع الفردية.',
     },
     en: {
-      title: 'Skincare & Haircare Bundles & Routines (Extra 5% Off)',
+      title: 'Skincare & Haircare Bundles & Routines (Extra Savings)',
       description:
-        'Shop curated Korean skincare and haircare bundles and complete routines at Yuri Glow with an extra 5% discount off individual prices.',
+        'Shop curated Korean skincare and haircare bundles and complete routines at Yuri Glow with extra savings off individual prices.',
     },
   },
   about: {

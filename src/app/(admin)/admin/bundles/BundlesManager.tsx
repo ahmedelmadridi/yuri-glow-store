@@ -6,6 +6,9 @@ import { useRouter } from 'next/navigation';
 import type { Product } from '@/data/products';
 import {
   evaluateBundlePriceSyncDiff,
+  getEffectiveBundleDiscountPercent,
+  hasCustomBundleDiscount,
+  normalizeBundleOrderIds,
   type BundlePriceSyncDiff,
   type OffersConfig,
 } from '@/lib/offersConfig';
@@ -13,6 +16,9 @@ import {
   setBulkProductsVisibility,
   toggleBundlesSectionEnabled,
   toggleProductVisibility,
+  updateBundlesOrder,
+  updateGlobalBundleDiscountPercent,
+  updateSingleBundleDiscountPercent,
 } from '@/app/actions/offers';
 import { deleteProduct } from '@/app/actions/product';
 import { formatPrice } from '@/utils/format';
@@ -46,10 +52,19 @@ export default function BundlesManager({
   const [isCreatorOpen, setIsCreatorOpen] = useState(false);
   const [editingComponentsBundle, setEditingComponentsBundle] = useState<Product | null>(null);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [globalDiscountInput, setGlobalDiscountInput] = useState(() =>
+    String(initialConfig.default_bundle_discount_percent ?? 5)
+  );
+  const [applyGlobalToCustom, setApplyGlobalToCustom] = useState(false);
+  const [isUpdatingGlobalDiscount, setIsUpdatingGlobalDiscount] = useState(false);
+  const [bundleDiscountDrafts, setBundleDiscountDrafts] = useState<Record<number, string>>({});
+  const [updatingDiscountBundleId, setUpdatingDiscountBundleId] = useState<number | null>(null);
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   useEffect(() => {
     setConfig(initialConfig);
+    setGlobalDiscountInput(String(initialConfig.default_bundle_discount_percent ?? 5));
   }, [initialConfig]);
 
   useEffect(() => {
@@ -61,6 +76,11 @@ export default function BundlesManager({
     [productsById]
   );
 
+  const customDiscountCount = useMemo(
+    () => bundles.filter((b) => hasCustomBundleDiscount(config, b.id)).length,
+    [bundles, config]
+  );
+
   const { priceDiffByBundleId, outOfSyncDiffs } = useMemo(() => {
     const map = new Map<number, BundlePriceSyncDiff>();
     const diffs: BundlePriceSyncDiff[] = [];
@@ -68,7 +88,8 @@ export default function BundlesManager({
       const diff = evaluateBundlePriceSyncDiff(
         bundle,
         bundle.bundle_component_ids || [],
-        productLookupMap
+        productLookupMap,
+        getEffectiveBundleDiscountPercent(config, bundle.id)
       );
       map.set(bundle.id, diff);
       if (diff.hasPriceOrCostChange && !diff.missingComponents) {
@@ -76,7 +97,7 @@ export default function BundlesManager({
       }
     }
     return { priceDiffByBundleId: map, outOfSyncDiffs: diffs };
-  }, [bundles, productLookupMap]);
+  }, [bundles, productLookupMap, config]);
 
   const availableComponentProducts = useMemo(
     () =>
@@ -87,6 +108,39 @@ export default function BundlesManager({
   );
 
   const hiddenSet = useMemo(() => new Set(config.hidden_product_ids), [config.hidden_product_ids]);
+
+  const {
+    bundleRankMap,
+    orderedVisibleIds,
+    orderedHiddenIds,
+    visiblePositionMap,
+    homepageFeaturedRankMap,
+  } = useMemo(() => {
+    const canonical = normalizeBundleOrderIds(
+      bundles.map((b) => b.id),
+      config.bundle_order || []
+    );
+    const rankMap = new Map(canonical.map((id, idx) => [id, idx]));
+    const visIds = canonical.filter((id) => !hiddenSet.has(id));
+    const hidIds = canonical.filter((id) => hiddenSet.has(id));
+    const visPosMap = new Map(visIds.map((id, idx) => [id, idx + 1]));
+
+    const bundleById = new Map(bundles.map((b) => [b.id, b]));
+    const visBundles = visIds.map((id) => bundleById.get(id)).filter(Boolean) as Product[];
+    const inStockVis = visBundles.filter(
+      (b) => !(b.stock_quantity !== undefined && b.stock_quantity !== null && b.stock_quantity <= 0)
+    );
+    const featured = (inStockVis.length > 0 ? inStockVis : visBundles).slice(0, 6);
+    const homeMap = new Map(featured.map((b, idx) => [b.id, idx + 1]));
+
+    return {
+      bundleRankMap: rankMap,
+      orderedVisibleIds: visIds,
+      orderedHiddenIds: hidIds,
+      visiblePositionMap: visPosMap,
+      homepageFeaturedRankMap: homeMap,
+    };
+  }, [bundles, config.bundle_order, hiddenSet]);
 
   const stats = useMemo(() => {
     let visible = 0;
@@ -102,18 +156,114 @@ export default function BundlesManager({
 
   const filteredBundles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return bundles.filter((b) => {
-      const isHidden = hiddenSet.has(b.id);
-      if (visibilityFilter === 'VISIBLE' && isHidden) return false;
-      if (visibilityFilter === 'HIDDEN' && !isHidden) return false;
-      if (!q) return true;
-      return (
-        b.name.toLowerCase().includes(q) ||
-        (b.name_en || '').toLowerCase().includes(q) ||
-        b.id.toString().includes(q)
+    return bundles
+      .filter((b) => {
+        const isHidden = hiddenSet.has(b.id);
+        if (visibilityFilter === 'VISIBLE' && isHidden) return false;
+        if (visibilityFilter === 'HIDDEN' && !isHidden) return false;
+        if (!q) return true;
+        return (
+          b.name.toLowerCase().includes(q) ||
+          (b.name_en || '').toLowerCase().includes(q) ||
+          b.id.toString().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aHidden = hiddenSet.has(a.id) ? 1 : 0;
+        const bHidden = hiddenSet.has(b.id) ? 1 : 0;
+        if (aHidden !== bHidden) return aHidden - bHidden;
+        return (bundleRankMap.get(a.id) ?? 999999) - (bundleRankMap.get(b.id) ?? 999999);
+      });
+  }, [bundles, hiddenSet, visibilityFilter, searchQuery, bundleRankMap]);
+
+  const handleMoveVisibleBundle = async (bundleId: number, targetZeroBasedIndex: number) => {
+    const currentIndex = orderedVisibleIds.indexOf(bundleId);
+    if (currentIndex === -1) return;
+
+    const clampedTarget = Math.max(0, Math.min(orderedVisibleIds.length - 1, targetZeroBasedIndex));
+    if (clampedTarget === currentIndex) return;
+
+    const nextVisibleIds = [...orderedVisibleIds];
+    nextVisibleIds.splice(currentIndex, 1);
+    nextVisibleIds.splice(clampedTarget, 0, bundleId);
+    const nextFullOrder = [...nextVisibleIds, ...orderedHiddenIds];
+
+    const prevConfig = config;
+    setIsSavingOrder(true);
+    setStatusMessage('');
+    setConfig({ ...config, bundle_order: nextFullOrder });
+
+    const res = await updateBundlesOrder(nextFullOrder);
+    setIsSavingOrder(false);
+
+    if (res.success && res.config) {
+      setConfig(res.config);
+      setStatusMessage('✅ تم حفظ ترتيب ظهور المجموعات في الصفحة الرئيسية والمتجر.');
+      router.refresh();
+    } else {
+      setConfig(prevConfig);
+      alert(res.error || 'تعذر حفظ ترتيب المجموعات');
+    }
+  };
+
+  const handleApplyGlobalDiscount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(globalDiscountInput);
+    if (!Number.isFinite(num) || num < 0 || num > 90) {
+      alert('يرجى إدخال نسبة خصم صحيحة بين 0% و 90%.');
+      return;
+    }
+
+    setIsUpdatingGlobalDiscount(true);
+    setStatusMessage('');
+    const res = await updateGlobalBundleDiscountPercent(num, applyGlobalToCustom);
+    setIsUpdatingGlobalDiscount(false);
+
+    if (res.success && res.config && res.bundles) {
+      setConfig(res.config);
+      setBundles(res.bundles);
+      setGlobalDiscountInput(String(res.config.default_bundle_discount_percent));
+      if (applyGlobalToCustom) {
+        setBundleDiscountDrafts({});
+        setApplyGlobalToCustom(false);
+      }
+      setStatusMessage(
+        `✅ تم تحديث نسبة الخصم العامة إلى ${res.config.default_bundle_discount_percent}% وتطبيقها فوراً (${res.updatedCount ?? 0} مجموعة تم تحديث سعرها).`
       );
-    });
-  }, [bundles, hiddenSet, visibilityFilter, searchQuery]);
+      router.refresh();
+    } else {
+      alert(res.error || 'تعذر تحديث نسبة الخصم العامة');
+    }
+  };
+
+  const handleApplySingleBundleDiscount = async (
+    bundleId: number,
+    customPercent: number | null
+  ) => {
+    setUpdatingDiscountBundleId(bundleId);
+    setStatusMessage('');
+    const res = await updateSingleBundleDiscountPercent(bundleId, customPercent);
+    setUpdatingDiscountBundleId(null);
+
+    if (res.success && res.config && res.bundles) {
+      setConfig(res.config);
+      setBundles(res.bundles);
+      setBundleDiscountDrafts((prev) => {
+        const next = { ...prev };
+        delete next[bundleId];
+        return next;
+      });
+      const activePct = getEffectiveBundleDiscountPercent(res.config, bundleId);
+      setStatusMessage(
+        customPercent === null
+          ? `✅ تمت استعادة النسبة العامة (${activePct}%) للمجموعة #${bundleId} وتحديث السعر فوراً.`
+          : `✅ تم تطبيق خصم مخصص (${activePct}%) للمجموعة #${bundleId} وتحديث السعر فوراً.`
+      );
+      router.refresh();
+    } else {
+      alert(res.error || 'تعذر تحديث نسبة الخصم للمجموعة');
+    }
+  };
 
   const handleToggleMasterSection = async () => {
     setIsBusy(true);
@@ -289,6 +439,78 @@ export default function BundlesManager({
         </button>
       </div>
 
+      {/* Global Bundle Discount Rate Card (Applied Immediately) */}
+      <form
+        onSubmit={handleApplyGlobalDiscount}
+        style={{
+          backgroundColor: '#f8faf6',
+          border: '1px solid #d7e6cf',
+          borderRadius: '12px',
+          padding: '16px 20px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '14px',
+        }}
+      >
+        <div style={{ flex: '1 1 300px' }}>
+          <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--color-primary-dark)' }}>
+            💸 نسبة الخصم الإضافي العامة: {config.default_bundle_discount_percent}%
+          </div>
+          <div style={{ fontSize: '0.86rem', color: '#555', marginTop: '4px' }}>
+            أي تغيير هنا يُحسب ويُطبق <strong>فوراً</strong> (بالتقريب لأقرب 0 أو 5) على جميع المجموعات التي تستخدم النسبة العامة، ويمكنك أيضاً تخصيص نسبة مختلفة لأي مجموعة بالأسفل.
+          </div>
+          {customDiscountCount > 0 && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '8px', fontSize: '0.84rem', color: '#5c4b1c', cursor: 'pointer', fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                checked={applyGlobalToCustom}
+                onChange={(e) => setApplyGlobalToCustom(e.target.checked)}
+              />
+              تطبيق النسبة الجديدة أيضاً على المجموعات ذات النسبة المخصصة ({customDiscountCount})
+            </label>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            type="number"
+            min={0}
+            max={90}
+            step="0.5"
+            required
+            value={globalDiscountInput}
+            onChange={(e) => setGlobalDiscountInput(e.target.value)}
+            aria-label="نسبة الخصم الإضافي العامة"
+            style={{
+              width: '90px',
+              padding: '9px 12px',
+              borderRadius: '8px',
+              border: '1px solid #c5d6bb',
+              fontWeight: 700,
+              textAlign: 'center',
+            }}
+          />
+          <span style={{ fontWeight: 700 }}>%</span>
+          <button
+            type="submit"
+            disabled={isUpdatingGlobalDiscount}
+            style={{
+              backgroundColor: 'var(--color-primary)',
+              color: 'white',
+              border: 'none',
+              padding: '10px 18px',
+              borderRadius: '8px',
+              fontWeight: 700,
+              cursor: isUpdatingGlobalDiscount ? 'wait' : 'pointer',
+            }}
+          >
+            {isUpdatingGlobalDiscount ? 'جاري التطبيق...' : 'تطبيق النسبة فوراً'}
+          </button>
+        </div>
+      </form>
+
       {statusMessage && (
         <div style={{ backgroundColor: '#eef6ff', color: '#1b4f72', padding: '10px 14px', borderRadius: '8px', fontWeight: 600 }}>
           {statusMessage}
@@ -433,15 +655,24 @@ export default function BundlesManager({
             const effectiveStock = bundle.stock_quantity ?? 0;
             const canPreviewStore = config.bundles_section_enabled && !isHidden;
             const priceSyncDiff = priceDiffByBundleId.get(bundle.id);
+            const effectiveDiscountPct = getEffectiveBundleDiscountPercent(config, bundle.id);
+            const isCustomDiscount = hasCustomBundleDiscount(config, bundle.id);
+            const discountDraftValue =
+              bundleDiscountDrafts[bundle.id] ?? String(effectiveDiscountPct);
+            const visiblePos = !isHidden ? visiblePositionMap.get(bundle.id) : undefined;
+            const homepageRank = !isHidden ? homepageFeaturedRankMap.get(bundle.id) : undefined;
 
             return (
               <div
                 key={bundle.id}
                 style={{
-                  backgroundColor: 'white',
+                  backgroundColor: isHidden ? '#f4f4f4' : 'white',
                   borderRadius: '12px',
-                  boxShadow: 'var(--shadow-sm)',
-                  border: `1px solid ${isHidden ? '#f3d2d2' : '#d7ecd9'}`,
+                  boxShadow: isHidden ? 'none' : '0 4px 12px rgba(46, 125, 50, 0.08)',
+                  border: isHidden ? '1px dashed #d4d4d4' : '1px solid #81c784',
+                  opacity: isHidden ? 0.56 : 1,
+                  filter: isHidden ? 'grayscale(42%)' : 'none',
+                  transition: 'opacity 0.25s ease, filter 0.25s ease, background-color 0.25s ease, border-color 0.25s ease',
                   overflow: 'hidden',
                   display: 'flex',
                   flexDirection: 'column',
@@ -476,18 +707,35 @@ export default function BundlesManager({
                       <span style={{ fontSize: '0.8rem', color: 'var(--color-text-light)', fontWeight: 700 }}>
                         #{bundle.id} • {bundle.category}
                       </span>
-                      <span
-                        style={{
-                          backgroundColor: isHidden ? '#ffebee' : '#e8f5e9',
-                          color: isHidden ? '#c62828' : '#2e7d32',
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          fontSize: '0.76rem',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {isHidden ? 'مخفي' : 'ظاهر'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {homepageRank && (
+                          <span
+                            style={{
+                              backgroundColor: '#fbf7ea',
+                              color: '#8c753b',
+                              border: '1px solid rgba(190, 152, 55, 0.5)',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                            }}
+                          >
+                            ⭐ الرئيسية #{homepageRank}
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            backgroundColor: isHidden ? '#ffebee' : '#e8f5e9',
+                            color: isHidden ? '#c62828' : '#2e7d32',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {isHidden ? 'مخفي' : visiblePos ? `ظاهر (#${visiblePos})` : 'ظاهر'}
+                        </span>
+                      </div>
                     </div>
 
                     <h3 style={{ margin: '0 0 4px', fontSize: '1rem', lineHeight: 1.35 }}>{bundle.name}</h3>
@@ -538,6 +786,181 @@ export default function BundlesManager({
                     <span>صافي الربح: <strong style={{ color: netProfit > 0 ? '#2e7d32' : '#c62828' }}>{formatPrice(netProfit)}</strong></span>
                     <span>المخزون الفعلي: <strong style={{ color: effectiveStock <= 0 ? '#c62828' : '#1b5e20' }}>{effectiveStock}</strong></span>
                   </div>
+
+                  {/* Per-Bundle Discount Control */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '8px',
+                      backgroundColor: isCustomDiscount ? '#fdf8ea' : '#f7f9f5',
+                      border: `1px solid ${isCustomDiscount ? '#f0d890' : '#e0ead8'}`,
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 700 }}>نسبة الخصم:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={90}
+                        step="0.5"
+                        value={discountDraftValue}
+                        onChange={(e) =>
+                          setBundleDiscountDrafts((prev) => ({
+                            ...prev,
+                            [bundle.id]: e.target.value,
+                          }))
+                        }
+                        style={{
+                          width: '64px',
+                          padding: '4px 6px',
+                          borderRadius: '6px',
+                          border: '1px solid #ccc',
+                          textAlign: 'center',
+                          fontWeight: 700,
+                        }}
+                      />
+                      <span>%</span>
+                      <button
+                        type="button"
+                        disabled={updatingDiscountBundleId === bundle.id}
+                        onClick={() => {
+                          const num = Number(discountDraftValue);
+                          if (!Number.isFinite(num) || num < 0 || num > 90) {
+                            alert('يرجى إدخال نسبة خصم بين 0% و 90%.');
+                            return;
+                          }
+                          handleApplySingleBundleDiscount(bundle.id, num);
+                        }}
+                        style={{
+                          backgroundColor: 'var(--color-primary-dark)',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '4px 10px',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: updatingDiscountBundleId === bundle.id ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {updatingDiscountBundleId === bundle.id ? '...' : 'تطبيق'}
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem' }}>
+                      {isCustomDiscount ? (
+                        <>
+                          <span style={{ color: '#8a6d1a', fontWeight: 700 }}>مخصصة</span>
+                          <button
+                            type="button"
+                            disabled={updatingDiscountBundleId === bundle.id}
+                            onClick={() => handleApplySingleBundleDiscount(bundle.id, null)}
+                            style={{
+                              backgroundColor: 'white',
+                              color: '#555',
+                              border: '1px solid #d0d0d0',
+                              borderRadius: '6px',
+                              padding: '3px 8px',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            استعادة العام ({config.default_bundle_discount_percent}%)
+                          </button>
+                        </>
+                      ) : (
+                        <span style={{ color: '#666' }}>نسبة عامة</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Homepage Display Order Bar for Visible Bundles */}
+                  {!isHidden && visiblePos !== undefined && orderedVisibleIds.length > 1 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                        backgroundColor: homepageRank ? '#fffcf2' : '#f9f9f9',
+                        border: `1px solid ${homepageRank ? 'rgba(190, 152, 55, 0.35)' : '#e6e6e6'}`,
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: homepageRank ? '#7a5d17' : '#555' }}>
+                        {homepageRank
+                          ? `🏠 الترتيب بالرئيسية: #${homepageRank} من 6`
+                          : `ترتيب العرض: #${visiblePos} (صفحة المجموعات)`}
+                      </span>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          title="تحريك للأعلى"
+                          disabled={isSavingOrder || visiblePos <= 1}
+                          onClick={() => handleMoveVisibleBundle(bundle.id, visiblePos - 2)}
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid #d5d5d5',
+                            backgroundColor: 'white',
+                            cursor: visiblePos <= 1 || isSavingOrder ? 'not-allowed' : 'pointer',
+                            opacity: visiblePos <= 1 ? 0.4 : 1,
+                            fontWeight: 700,
+                          }}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          title="تحريك للأسفل"
+                          disabled={isSavingOrder || visiblePos >= orderedVisibleIds.length}
+                          onClick={() => handleMoveVisibleBundle(bundle.id, visiblePos)}
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid #d5d5d5',
+                            backgroundColor: 'white',
+                            cursor: visiblePos >= orderedVisibleIds.length || isSavingOrder ? 'not-allowed' : 'pointer',
+                            opacity: visiblePos >= orderedVisibleIds.length ? 0.4 : 1,
+                            fontWeight: 700,
+                          }}
+                        >
+                          ▼
+                        </button>
+                        <select
+                          aria-label={`ترتيب المجموعة #${bundle.id}`}
+                          value={visiblePos}
+                          disabled={isSavingOrder}
+                          onChange={(e) =>
+                            handleMoveVisibleBundle(bundle.id, Number(e.target.value) - 1)
+                          }
+                          style={{
+                            padding: '3px 6px',
+                            borderRadius: '6px',
+                            border: '1px solid #ccc',
+                            backgroundColor: 'white',
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                            cursor: isSavingOrder ? 'wait' : 'pointer',
+                          }}
+                        >
+                          {orderedVisibleIds.map((_, idx) => (
+                            <option key={idx + 1} value={idx + 1}>
+                              #{idx + 1} {idx < 6 ? '(رئيسية)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <div style={{ fontWeight: 700, marginBottom: '4px', color: '#555' }}>
@@ -661,6 +1084,7 @@ export default function BundlesManager({
       {isCreatorOpen && (
         <BundleCreatorModal
           availableProducts={availableComponentProducts}
+          defaultDiscountPercent={config.default_bundle_discount_percent}
           onClose={() => setIsCreatorOpen(false)}
           onCreated={(newBundle, nextConfig) => {
             setBundles((prev) => [...prev, newBundle]);
@@ -678,6 +1102,8 @@ export default function BundlesManager({
         <BundleEditComponentsModal
           bundle={editingComponentsBundle}
           availableProducts={availableComponentProducts}
+          defaultDiscountPercent={config.default_bundle_discount_percent}
+          initialCustomDiscount={config.bundles[String(editingComponentsBundle.id)]?.discountPercent}
           onClose={() => setEditingComponentsBundle(null)}
           onUpdated={(updatedBundle, nextConfig) => {
             setBundles((prev) =>

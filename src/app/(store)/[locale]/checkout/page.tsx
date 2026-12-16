@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { localizeStorePath } from '@/lib/locale';
 import { governorates, governorateMap } from '@/data/governorates';
 import { getLocalizedProduct } from '@/data/products';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { formatPrice } from '@/utils/format';
 import { escapeTelegramHtml, formatTelegramOrderItems } from '@/utils/telegramFormat';
@@ -57,10 +58,28 @@ function CopyButton({ text, color, copyLabel, copiedLabel }: { text: string, col
   );
 }
 
-export default function CheckoutPage() {
-  const { cart, totalPrice, clearCart, syncCartProducts } = useCart();
+function CheckoutContent() {
+  const {
+    cart,
+    isCartLoaded,
+    expressItem,
+    updateExpressQuantity,
+    clearExpressCheckout,
+    totalPrice,
+    clearCart,
+    syncCartProducts,
+  } = useCart();
   const { t, locale, isRTL } = useLanguage();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isExpressMode = searchParams.get('mode') === 'express';
+
+  const activeItems = isExpressMode ? (expressItem ? [expressItem] : []) : cart;
+  const activeTotalPrice = isExpressMode
+    ? expressItem
+      ? expressItem.product.price * expressItem.quantity
+      : 0
+    : totalPrice;
   
   const [shippingSettings, setShippingSettings] = useState<ShippingSettings>(defaultShippingSettings);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(defaultPaymentSettings);
@@ -141,13 +160,13 @@ export default function CheckoutPage() {
     };
   }, []);
 
-  const cartProductIdsKey = cart.map(item => item.product.id).sort((a, b) => a - b).join(',');
+  const activeProductIdsKey = activeItems.map(item => item.product.id).sort((a, b) => a - b).join(',');
 
   // Sync live product stock & prices when checkout loads
   useEffect(() => {
-    if (!cartProductIdsKey) return;
+    if (!activeProductIdsKey) return;
     let isMounted = true;
-    const ids = cartProductIdsKey.split(',').map(Number);
+    const ids = activeProductIdsKey.split(',').map(Number);
 
     getCartStockSnapshot(ids)
       .then((res) => {
@@ -160,13 +179,19 @@ export default function CheckoutPage() {
     return () => {
       isMounted = false;
     };
-  }, [cartProductIdsKey, syncCartProducts]);
+  }, [activeProductIdsKey, syncCartProducts]);
 
-  // Redirect if cart is empty (but not if we just submitted the order)
+  // Redirect if active checkout items are empty after storage hydration
   useEffect(() => {
-    if (cart.length === 0 && !isSubmitted) {
-      router.push('/cart');
-    } else if (cart.length > 0 && !isSubmitted) {
+    if (!isCartLoaded) return;
+
+    if (activeItems.length === 0 && !isSubmitted) {
+      if (isExpressMode && cart.length === 0) {
+        router.push(localizeStorePath(locale, '/products'));
+      } else {
+        router.push(localizeStorePath(locale, '/cart'));
+      }
+    } else if (activeItems.length > 0 && !isSubmitted) {
       if (!hasTrackedRef.current) {
         hasTrackedRef.current = true;
         // Track Initiate Checkout in database
@@ -175,8 +200,8 @@ export default function CheckoutPage() {
         // Fire GA event for begin checkout
         sendGAEvent('event', 'begin_checkout', {
           currency: 'EGP',
-          value: totalPrice,
-          items: cart.map(item => ({
+          value: activeTotalPrice,
+          items: activeItems.map(item => ({
             item_id: item.product.id,
             item_name: item.product.name,
             price: item.product.price,
@@ -187,9 +212,9 @@ export default function CheckoutPage() {
         // Fire Meta Pixel event for begin checkout
         import('@/utils/fpixel').then(({ trackEvent }) => {
           trackEvent('InitiateCheckout', {
-            content_ids: cart.map(item => item.product.id),
+            content_ids: activeItems.map(item => item.product.id),
             content_type: 'product',
-            value: totalPrice,
+            value: activeTotalPrice,
             currency: 'EGP',
           });
         });
@@ -197,20 +222,20 @@ export default function CheckoutPage() {
         // Fire TikTok Pixel event for begin checkout
         import('@/utils/ttpixel').then(({ trackTikTokEvent }) => {
           trackTikTokEvent('InitiateCheckout', {
-            contents: cart.map(item => ({
+            contents: activeItems.map(item => ({
               content_id: String(item.product.id),
               content_name: item.product.name,
               quantity: item.quantity,
               price: item.product.price,
             })),
             content_type: 'product',
-            value: totalPrice,
+            value: activeTotalPrice,
             currency: 'EGP',
           });
         });
       }
     }
-  }, [cart, isSubmitted, router, totalPrice]);
+  }, [isCartLoaded, activeItems, isExpressMode, cart.length, isSubmitted, router, activeTotalPrice, locale]);
 
   const activeGovs = shippingSettings.governorates.filter(g => g.is_active !== false);
 
@@ -228,11 +253,11 @@ export default function CheckoutPage() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const bundleSubtotal = cart.reduce(
+  const bundleSubtotal = activeItems.reduce(
     (sum, item) => (item.product.is_bundle ? sum + item.product.price * item.quantity : sum),
     0
   );
-  const nonBundleSubtotal = Math.max(0, totalPrice - bundleSubtotal);
+  const nonBundleSubtotal = Math.max(0, activeTotalPrice - bundleSubtotal);
   const hasBundlesInCart = bundleSubtotal > 0;
   const hasOnlyBundlesInCart = hasBundlesInCart && nonBundleSubtotal <= 0;
 
@@ -273,12 +298,12 @@ export default function CheckoutPage() {
     appliedCoupon && nonBundleSubtotal > 0
       ? Math.round(nonBundleSubtotal * (appliedCoupon.discount / 100))
       : 0;
-  const subtotal = Math.max(0, totalPrice - couponDiscountAmount);
+  const subtotal = Math.max(0, activeTotalPrice - couponDiscountAmount);
   
   // Free shipping check based on dynamic settings
   const isFreeShippingQualified =
     shippingSettings.free_shipping_enabled &&
-    totalPrice >= shippingSettings.free_shipping_threshold &&
+    activeTotalPrice >= shippingSettings.free_shipping_threshold &&
     (!appliedCoupon || shippingSettings.allow_free_shipping_with_coupon);
 
   const actualShippingCost = isFreeShippingQualified ? 0 : shippingCost;
@@ -354,7 +379,7 @@ export default function CheckoutPage() {
       hasReceipt: Boolean(paymentReceipt),
       couponCode: appliedCoupon ? appliedCoupon.code : null,
       locale,
-      items: cart.map(item => ({
+      items: activeItems.map(item => ({
         productId: item.product.id,
         quantity: item.quantity,
       })),
@@ -379,7 +404,7 @@ export default function CheckoutPage() {
     const orderShippingCost = orderResult.shippingCost ?? actualShippingCost;
     const orderDepositAmount = orderResult.depositAmount ?? depositAmount;
     const orderCoupon = orderResult.appliedCoupon ?? appliedCoupon;
-    const orderItemsList = orderResult.orderedItems ?? cart.map(item => ({
+    const orderItemsList = orderResult.orderedItems ?? activeItems.map(item => ({
       productId: item.product.id,
       name: item.product.name,
       name_en: item.product.name_en ?? null,
@@ -470,13 +495,16 @@ ${orderItemsText}
     });
     
     setIsSubmitted(true);
-    
-    // Clear cart and go to success
-    clearCart();
-    router.push(`/checkout/success?orderId=${orderId}`);
+
+    if (isExpressMode) {
+      clearExpressCheckout();
+    } else {
+      clearCart();
+    }
+    router.push(localizeStorePath(locale, `/checkout/success?orderId=${orderId}`));
   };
 
-  if (cart.length === 0) return null;
+  if (!isCartLoaded || activeItems.length === 0) return null;
 
   return (
     <div className="container" style={{ padding: 'var(--spacing-3xl) var(--spacing-md)' }}>
@@ -565,16 +593,44 @@ ${orderItemsText}
 
         <div className={styles.summarySection}>
           <h2 style={{ marginBottom: 'var(--spacing-md)' }}>{t('checkout.orderSummary')}</h2>
+
+          {isExpressMode && (
+            <div
+              style={{
+                backgroundColor: '#fbf7ea',
+                border: '1px solid rgba(168, 143, 72, 0.45)',
+                borderRadius: '8px',
+                padding: '10px 12px',
+                marginBottom: '12px',
+                fontSize: '0.86rem',
+                color: '#5c4b1c',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+              }}
+            >
+              <span>{t('checkout.expressModeNotice')}</span>
+              {cart.length > 0 && (
+                <Link
+                  href={localizeStorePath(locale, '/checkout')}
+                  style={{ color: 'var(--color-primary-dark)', fontWeight: 700, textDecoration: 'underline', alignSelf: 'flex-start' }}
+                >
+                  {t('checkout.switchToFullCart')} ({cart.reduce((s, i) => s + i.quantity, 0)})
+                </Link>
+              )}
+            </div>
+          )}
           
           <div className={styles.summaryItems}>
-            {cart.map((item, index) => {
+            {activeItems.map((item, index) => {
               const product = getLocalizedProduct(item.product, locale);
               const stock = item.product.stock_quantity;
+              const maxStock = stock ?? 99;
               const isUnavailable = item.product.is_available === false;
               const isOut = stock !== undefined && stock !== null && stock <= 0;
               const isOver = stock !== undefined && stock !== null && stock > 0 && item.quantity > stock;
               return (
-                <div key={index} className={styles.summaryItem} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '4px' }}>
+                <div key={index} className={styles.summaryItem} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '6px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <span className={styles.summaryItemName}>
                       {product.name} (x{item.quantity})
@@ -586,6 +642,44 @@ ${orderItemsText}
                     </span>
                     <span>{formatPrice(product.price * item.quantity, locale)}</span>
                   </div>
+                  {isExpressMode && !isOut && !isUnavailable && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem' }}>
+                      <span style={{ color: 'var(--color-text-light)' }}>{locale === 'en' ? 'Quantity:' : 'الكمية:'}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateExpressQuantity(Math.max(1, item.quantity - 1))}
+                        disabled={item.quantity <= 1}
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: '4px',
+                          background: 'white',
+                          cursor: item.quantity <= 1 ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                        }}
+                      >
+                        -
+                      </button>
+                      <strong>{item.quantity}</strong>
+                      <button
+                        type="button"
+                        onClick={() => updateExpressQuantity(Math.min(maxStock, item.quantity + 1))}
+                        disabled={item.quantity >= maxStock}
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: '4px',
+                          background: 'white',
+                          cursor: item.quantity >= maxStock ? 'not-allowed' : 'pointer',
+                          fontWeight: 700,
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
                   {(isUnavailable || isOut || isOver) && (
                     <div style={{ color: '#c62828', fontSize: '0.82rem', fontWeight: 600 }}>
                       {isUnavailable
@@ -600,13 +694,15 @@ ${orderItemsText}
             })}
           </div>
 
-          {cart.some((item) => item.product.is_available === false || (item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (item.product.stock_quantity <= 0 || item.quantity > item.product.stock_quantity))) && (
+          {activeItems.some((item) => item.product.is_available === false || (item.product.stock_quantity !== undefined && item.product.stock_quantity !== null && (item.product.stock_quantity <= 0 || item.quantity > item.product.stock_quantity))) && (
             <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '10px 12px', borderRadius: '6px', marginTop: '10px', fontSize: '0.88rem', fontWeight: 600 }}>
               {locale === 'en'
-                ? 'Some items in your cart are unavailable or exceed available stock. '
-                : 'بعض المنتجات في سلتك غير متاحة أو تتجاوز الكمية المتوفرة. '}
-              <Link href="/cart" style={{ color: '#8e0000', textDecoration: 'underline' }}>
-                {locale === 'en' ? 'Update Cart' : 'تعديل السلة'}
+                ? 'Some items in your order are unavailable or exceed available stock. '
+                : 'بعض العناصر في طلبك غير متاحة أو تتجاوز الكمية المتوفرة. '}
+              <Link href={isExpressMode ? '/products' : '/cart'} style={{ color: '#8e0000', textDecoration: 'underline' }}>
+                {isExpressMode
+                  ? (locale === 'en' ? 'Browse Products' : 'تصفح المنتجات')
+                  : (locale === 'en' ? 'Update Cart' : 'تعديل السلة')}
               </Link>
             </div>
           )}
@@ -620,8 +716,8 @@ ${orderItemsText}
             {hasOnlyBundlesInCart ? (
               <div style={{ backgroundColor: '#fff8e1', color: '#8a6d1a', border: '1px solid #ffe082', padding: '10px 12px', borderRadius: '6px', fontSize: '0.86rem', lineHeight: 1.5 }}>
                 {locale === 'en'
-                  ? 'Coupon codes cannot be used on bundles and routines, as they already include an extra 5% bundle discount.'
-                  : 'أكواد الخصم غير متاحة على مجموعات العناية والروتين لأنها تشمل بالفعل خصماً إضافياً 5%.'}
+                  ? 'Coupon codes cannot be used on bundles and routines, as they already include an extra bundle discount.'
+                  : 'أكواد الخصم غير متاحة على مجموعات العناية والروتين لأنها تشمل بالفعل خصماً إضافياً عن أسعار القطع منفردة.'}
               </div>
             ) : !appliedCoupon ? (
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -680,7 +776,7 @@ ${orderItemsText}
           <div className={styles.summaryRow}>
             <span>{t('checkout.subtotal')}</span>
             <span style={{ textDecoration: appliedCoupon ? 'line-through' : 'none', color: appliedCoupon ? '#999' : 'inherit' }}>
-              {formatPrice(totalPrice, locale)}
+              {formatPrice(activeTotalPrice, locale)}
             </span>
           </div>
           
@@ -874,11 +970,13 @@ ${orderItemsText}
           {errorMsg && (
             <div style={{ color: '#c62828', backgroundColor: '#ffebee', padding: '12px', borderRadius: '6px', marginBottom: 'var(--spacing-md)', fontSize: '0.95rem', lineHeight: 1.6 }}>
               <div>{errorMsg}</div>
-              <div style={{ marginTop: '6px' }}>
-                <Link href="/cart" style={{ color: '#8e0000', fontWeight: 'bold', textDecoration: 'underline' }}>
-                  {locale === 'en' ? 'Review Shopping Cart' : 'مراجعة سلة المشتريات'}
-                </Link>
-              </div>
+              {!isExpressMode && (
+                <div style={{ marginTop: '6px' }}>
+                  <Link href="/cart" style={{ color: '#8e0000', fontWeight: 'bold', textDecoration: 'underline' }}>
+                    {locale === 'en' ? 'Review Shopping Cart' : 'مراجعة سلة المشتريات'}
+                  </Link>
+                </div>
+              )}
             </div>
           )}
           
@@ -892,5 +990,13 @@ ${orderItemsText}
         </div>
       </form>
     </div>
+  );
+}
+
+export default function CheckoutPage() {
+  return (
+    <Suspense fallback={null}>
+      <CheckoutContent />
+    </Suspense>
   );
 }

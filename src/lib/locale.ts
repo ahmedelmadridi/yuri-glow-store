@@ -135,3 +135,14 @@ export function detectLocaleFromNavigator(): Locale {
   const primaryLanguage = navigator.language || navigator.languages?.[0];
   return resolveLocaleFromLanguageTag(primaryLanguage);
 }
+
+/**
+ * Resolves a localized storefront path (`/en/...` for English, canonical root `/...` for Arabic).
+ */
+export function localizeStorePath(locale: Locale, path: string): string {
+  const normalized = path === '/' ? '' : path.startsWith('/') ? path : `/${path}`;
+  if (locale === 'en') {
+    return `/en${normalized}` || '/en';
+  }
+  return normalized || '/';
+}

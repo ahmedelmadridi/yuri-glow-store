@@ -105,7 +105,7 @@ export default function BundleSyncPricesModal({
               🔄 مزامنة أسعار الباندلز مع أسعار القطع الحالية
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#666' }}>
-              إعادة حساب سعر كل باندل بخصم 5% عن مجموع أسعار مكوناته الحالية (مقرباً لأقرب 0 أو 5) مع تحديث التكلفة.
+              إعادة حساب سعر كل باندل وفق نسبة خصمه المعتمدة عن مجموع أسعار مكوناته الحالية (مقرباً لأقرب 0 أو 5) مع تحديث التكلفة.
             </p>
           </div>
           <button
@@ -202,6 +202,9 @@ export default function BundleSyncPricesModal({
                           </td>
                           <td style={{ padding: '10px', minWidth: '180px' }}>
                             <strong>#{d.bundleId}</strong> {d.name}
+                            <div style={{ fontSize: '0.74rem', color: '#666', marginTop: '2px' }}>
+                              نسبة الخصم المطبقة: {d.discountPercent}%
+                            </div>
                           </td>
                           <td style={{ padding: '10px', whiteSpace: 'nowrap' }}>
                             <span style={{ color: '#888', textDecoration: 'line-through' }}>

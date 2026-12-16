@@ -374,10 +374,17 @@ export default function ProductsManager({ products }: ProductsManagerProps) {
                     key={product.id}
                     style={{
                       borderBottom: '1px solid var(--color-border)',
-                      transition: 'background-color 0.15s',
+                      transition: 'background-color 0.2s, opacity 0.2s, filter 0.2s',
+                      opacity: hiddenMap[product.id] ? 0.54 : 1,
+                      filter: hiddenMap[product.id] ? 'grayscale(38%)' : 'none',
+                      backgroundColor: hiddenMap[product.id] ? '#f7f7f7' : 'transparent',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#fafafa')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    onMouseEnter={(e) => {
+                      if (!hiddenMap[product.id]) e.currentTarget.style.backgroundColor = '#fafafa';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = hiddenMap[product.id] ? '#f7f7f7' : 'transparent';
+                    }}
                   >
                     <td
                       style={{

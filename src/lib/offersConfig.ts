@@ -2,22 +2,38 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabase as defaultSupabase } from '@/lib/supabase';
 
 export const OFFERS_CONFIG_KEY = 'offers_config';
+export const DEFAULT_BUNDLE_DISCOUNT_PERCENT = 5;
 
 export interface BundleOfferMeta {
   componentIds: number[];
+  discountPercent?: number;
 }
 
 export interface OffersConfig {
   bundles_section_enabled: boolean;
+  default_bundle_discount_percent: number;
   hidden_product_ids: number[];
+  bundle_order: number[];
   bundles: Record<string, BundleOfferMeta>;
 }
 
 export const defaultOffersConfig: OffersConfig = {
   bundles_section_enabled: false,
+  default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
   hidden_product_ids: [],
+  bundle_order: [],
   bundles: {},
 };
+
+/**
+ * Normalizes a bundle discount percentage to [0, 90] with up to 1 decimal place.
+ */
+export function normalizeDiscountPercent(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || num > 90) return undefined;
+  return Math.round(num * 10) / 10;
+}
 
 /**
  * Parses raw JSON from `store_settings` into a normalized `OffersConfig`.
@@ -26,22 +42,22 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
   if (!raw || typeof raw !== 'string') {
     return {
       bundles_section_enabled: defaultOffersConfig.bundles_section_enabled,
+      default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
       hidden_product_ids: [],
+      bundle_order: [],
       bundles: {},
     };
   }
 
   try {
     const parsed = JSON.parse(raw) as Partial<OffersConfig>;
-    const hiddenIds = Array.isArray(parsed.hidden_product_ids)
-      ? Array.from(
-          new Set(
-            parsed.hidden_product_ids
-              .map(Number)
-              .filter((id) => Number.isInteger(id) && id > 0)
-          )
-        )
-      : [];
+    const hiddenIds = Array.from(
+      new Set(
+        (Array.isArray(parsed.hidden_product_ids) ? parsed.hidden_product_ids : [])
+          .map(Number)
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
 
     const bundles: Record<string, BundleOfferMeta> = {};
     if (parsed.bundles && typeof parsed.bundles === 'object') {
@@ -54,20 +70,38 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
               .filter((id) => Number.isInteger(id) && id > 0 && id !== bundleId)
           : [];
         if (componentIds.length > 0) {
-          bundles[String(bundleId)] = { componentIds };
+          const customPct = normalizeDiscountPercent(meta?.discountPercent);
+          bundles[String(bundleId)] = {
+            componentIds,
+            ...(customPct !== undefined ? { discountPercent: customPct } : {}),
+          };
         }
       }
     }
 
+    const bundleOrder = Array.from(
+      new Set(
+        (Array.isArray(parsed.bundle_order) ? parsed.bundle_order : [])
+          .map(Number)
+          .filter((id) => Number.isInteger(id) && Boolean(bundles[String(id)]))
+      )
+    );
+
     return {
       bundles_section_enabled: Boolean(parsed.bundles_section_enabled),
+      default_bundle_discount_percent:
+        normalizeDiscountPercent(parsed.default_bundle_discount_percent) ??
+        DEFAULT_BUNDLE_DISCOUNT_PERCENT,
       hidden_product_ids: hiddenIds,
+      bundle_order: bundleOrder,
       bundles,
     };
   } catch {
     return {
       bundles_section_enabled: defaultOffersConfig.bundles_section_enabled,
+      default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
       hidden_product_ids: [],
+      bundle_order: [],
       bundles: {},
     };
   }
@@ -102,6 +136,63 @@ export function isBundleProductId(config: OffersConfig, productId: number): bool
 
 export function getBundleComponentIds(config: OffersConfig, productId: number): number[] {
   return config.bundles[String(productId)]?.componentIds || [];
+}
+
+export function getEffectiveBundleDiscountPercent(
+  config: OffersConfig,
+  bundleId: number
+): number {
+  return (
+    config.bundles[String(bundleId)]?.discountPercent ??
+    config.default_bundle_discount_percent ??
+    DEFAULT_BUNDLE_DISCOUNT_PERCENT
+  );
+}
+
+export function hasCustomBundleDiscount(config: OffersConfig, bundleId: number): boolean {
+  return config.bundles[String(bundleId)]?.discountPercent !== undefined;
+}
+
+/**
+ * Computes human-readable discount labels across visible bundles for storefront banners.
+ */
+export function getStorefrontBundleDiscountSummary(
+  config: OffersConfig,
+  visibleBundleIds: number[]
+): {
+  minPercent: number;
+  maxPercent: number;
+  isUniform: boolean;
+  labelAr: string;
+  labelEn: string;
+} {
+  const defaultPct = config.default_bundle_discount_percent ?? DEFAULT_BUNDLE_DISCOUNT_PERCENT;
+  if (visibleBundleIds.length === 0) {
+    return {
+      minPercent: defaultPct,
+      maxPercent: defaultPct,
+      isUniform: true,
+      labelAr: `${defaultPct}%`,
+      labelEn: `${defaultPct}%`,
+    };
+  }
+
+  let minPercent = Infinity;
+  let maxPercent = -Infinity;
+  for (const id of visibleBundleIds) {
+    const pct = getEffectiveBundleDiscountPercent(config, id);
+    if (pct < minPercent) minPercent = pct;
+    if (pct > maxPercent) maxPercent = pct;
+  }
+
+  const isUniform = minPercent === maxPercent;
+  return {
+    minPercent,
+    maxPercent,
+    isUniform,
+    labelAr: isUniform ? `${maxPercent}%` : `حتى ${maxPercent}%`,
+    labelEn: isUniform ? `${maxPercent}%` : `up to ${maxPercent}%`,
+  };
 }
 
 export interface ExpandedOrderComponent {
@@ -258,6 +349,7 @@ export function calculateBundlePricingSummary(
 export interface BundlePriceSyncDiff {
   bundleId: number;
   name: string;
+  discountPercent: number;
   currentPrice: number;
   nextPrice: number;
   currentOriginalPrice: number | null;
@@ -285,8 +377,10 @@ export function evaluateBundlePriceSyncDiff(
   productsById: ReadonlyMap<
     number,
     { id: number; price: number; cost_price?: number | null; stock_quantity?: number | null }
-  >
+  >,
+  discountPercent: number = DEFAULT_BUNDLE_DISCOUNT_PERCENT
 ): BundlePriceSyncDiff {
+  const normalizedPct = normalizeDiscountPercent(discountPercent) ?? DEFAULT_BUNDLE_DISCOUNT_PERCENT;
   const components = componentIds
     .map((cid) => productsById.get(cid))
     .filter(
@@ -299,6 +393,7 @@ export function evaluateBundlePriceSyncDiff(
     return {
       bundleId: bundle.id,
       name: bundle.name,
+      discountPercent: normalizedPct,
       currentPrice: Number(bundle.price || 0),
       nextPrice: Number(bundle.price || 0),
       currentOriginalPrice: bundle.original_price ?? null,
@@ -312,7 +407,7 @@ export function evaluateBundlePriceSyncDiff(
     };
   }
 
-  const summary = calculateBundlePricingSummary(components);
+  const summary = calculateBundlePricingSummary(components, normalizedPct / 100);
   const currentPrice = Math.round(Number(bundle.price || 0));
   const currentOriginalPrice = bundle.original_price != null ? Math.round(Number(bundle.original_price)) : null;
   const nextOriginalPrice =
@@ -327,6 +422,7 @@ export function evaluateBundlePriceSyncDiff(
   return {
     bundleId: bundle.id,
     name: bundle.name,
+    discountPercent: normalizedPct,
     currentPrice,
     nextPrice: summary.discountedPrice,
     currentOriginalPrice,
@@ -338,6 +434,49 @@ export function evaluateBundlePriceSyncDiff(
     hasPriceOrCostChange,
     missingComponents: false,
   };
+}
+
+/**
+ * Builds a complete deduplicated list of bundle IDs honoring preferred order first, then ascending ID.
+ */
+export function normalizeBundleOrderIds(
+  allBundleIds: number[],
+  preferredOrder: number[] = []
+): number[] {
+  const validSet = new Set(allBundleIds);
+  const seen = new Set<number>();
+  const result: number[] = [];
+
+  for (const id of preferredOrder) {
+    if (validSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+
+  const remaining = allBundleIds.filter((id) => !seen.has(id)).sort((a, b) => a - b);
+  return [...result, ...remaining];
+}
+
+/**
+ * Sorts bundle items by `config.bundle_order` first, falling back to ascending product ID.
+ */
+export function sortBundlesByConfigOrder<T extends { id: number }>(
+  items: T[],
+  config: OffersConfig
+): T[] {
+  const rankMap = new Map<number, number>(
+    (config.bundle_order || []).map((id, index) => [id, index])
+  );
+
+  return [...items].sort((a, b) => {
+    const rankA = rankMap.get(a.id);
+    const rankB = rankMap.get(b.id);
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+    if (rankA !== undefined) return -1;
+    if (rankB !== undefined) return 1;
+    return a.id - b.id;
+  });
 }
 
 export interface ProductEnrichmentOptions {
@@ -359,6 +498,7 @@ export function enrichAndFilterProducts<
   T & {
     is_bundle?: boolean;
     bundle_component_ids?: number[];
+    bundle_discount_percent?: number;
     is_hidden?: boolean;
   }
 > {
@@ -382,12 +522,17 @@ export function enrichAndFilterProducts<
       ...p,
       stock_quantity: effectiveStock,
       is_bundle: isBundle,
-      ...(isBundle ? { bundle_component_ids: componentIds } : {}),
+      ...(isBundle
+        ? {
+            bundle_component_ids: componentIds,
+            bundle_discount_percent: getEffectiveBundleDiscountPercent(config, p.id),
+          }
+        : {}),
       is_hidden: isHidden,
     };
   });
 
-  return enriched.filter((p) => {
+  const filtered = enriched.filter((p) => {
     const isBundle = Boolean(p.is_bundle);
     if (onlyBundles && !isBundle) return false;
     if (!includeBundles && isBundle) return false;
@@ -399,4 +544,10 @@ export function enrichAndFilterProducts<
 
     return true;
   });
+
+  if (onlyBundles) {
+    return sortBundlesByConfigOrder(filtered, config);
+  }
+
+  return filtered;
 }

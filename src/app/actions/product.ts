@@ -151,23 +151,33 @@ export async function deleteProduct(productId: number) {
     try {
       const config = await fetchOffersConfig(supabaseAdmin);
       const nextHidden = config.hidden_product_ids.filter((id) => id !== productId);
+      const nextBundleOrder = (config.bundle_order || []).filter((id) => id !== productId);
       const nextBundles = { ...config.bundles };
       let bundlesChanged = delete nextBundles[String(productId)];
       for (const [bId, meta] of Object.entries(nextBundles)) {
         if (meta.componentIds.includes(productId)) {
           const filtered = meta.componentIds.filter((cid) => cid !== productId);
           if (filtered.length > 0) {
-            nextBundles[bId] = { componentIds: filtered };
+            nextBundles[bId] = {
+              componentIds: filtered,
+              ...(meta.discountPercent !== undefined ? { discountPercent: meta.discountPercent } : {}),
+            };
           } else {
             delete nextBundles[bId];
           }
           bundlesChanged = true;
         }
       }
-      if (bundlesChanged || nextHidden.length !== config.hidden_product_ids.length) {
+      if (
+        bundlesChanged ||
+        nextHidden.length !== config.hidden_product_ids.length ||
+        nextBundleOrder.length !== (config.bundle_order || []).length
+      ) {
+        const cleanOrder = nextBundleOrder.filter((id) => Boolean(nextBundles[String(id)]));
         const value = JSON.stringify({
           ...config,
           hidden_product_ids: nextHidden,
+          bundle_order: cleanOrder,
           bundles: nextBundles,
         });
         await supabaseAdmin

@@ -6,7 +6,7 @@ import styles from '@/app/page.module.css';
 
 // Mock data for featured products
 import { getProducts } from '@/data/products';
-import { fetchOffersConfig } from '@/lib/offersConfig';
+import { fetchOffersConfig, getStorefrontBundleDiscountSummary } from '@/lib/offersConfig';
 import { supabase } from '@/lib/supabase';
 import ProductCard from '@/components/ProductCard';
 import SearchBar from '@/components/SearchBar';
@@ -46,6 +46,10 @@ export default async function Home({
   ]);
   const showBundlesSection =
     offersConfig.bundles_section_enabled && bundleProducts.length > 0;
+  const bundleDiscountSummary = getStorefrontBundleDiscountSummary(
+    offersConfig,
+    bundleProducts.map((b) => b.id)
+  );
   const inStockBundles = bundleProducts.filter(
     (p) => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0)
   );
@@ -158,7 +162,9 @@ export default async function Home({
                   marginBottom: '10px',
                 }}
               >
-                {locale === 'en' ? '🎁 Extra 5% Bundle Discount' : '🎁 خصم إضافي 5% عن القطع منفردة'}
+                {locale === 'en'
+                  ? `🎁 Extra ${bundleDiscountSummary.labelEn} Bundle Discount`
+                  : `🎁 خصم إضافي ${bundleDiscountSummary.labelAr} عن القطع منفردة`}
               </span>
               <h2 className={styles.sectionTitle} style={{ marginBottom: '8px' }}>
                 {locale === 'en' ? 'Curated Bundles & Routines' : 'مجموعات العناية والروتين'}

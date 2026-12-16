@@ -4,7 +4,7 @@ import Link from 'next/link';
 import styles from '@/app/page.module.css';
 
 import { getProducts } from '@/data/products';
-import { fetchOffersConfig } from '@/lib/offersConfig';
+import { fetchOffersConfig, getStorefrontBundleDiscountSummary } from '@/lib/offersConfig';
 import { supabase } from '@/lib/supabase';
 import SearchBar from '@/components/SearchBar';
 import SortableProductGrid from '@/components/SortableProductGrid';
@@ -40,6 +40,10 @@ export default async function ProductsPage({
     fetchOffersConfig(supabase),
   ]);
   const showBundlesBanner = offersConfig.bundles_section_enabled && visibleBundles.length > 0;
+  const bundleDiscountSummary = getStorefrontBundleDiscountSummary(
+    offersConfig,
+    visibleBundles.map((b) => b.id)
+  );
   
   // Fetch ratings
   const { data: reviews } = await supabaseAdmin
@@ -104,8 +108,8 @@ export default async function ProductsPage({
           <div>
             <strong style={{ color: 'var(--color-primary-dark)', fontSize: '1.05rem' }}>
               {locale === 'en'
-                ? `🎁 Looking for a full routine? Save an extra 5% on ${visibleBundles.length} Bundles!`
-                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي 5% في قسم مجموعات العناية والروتين (${visibleBundles.length} عروض)!`}
+                ? `🎁 Looking for a full routine? Save an extra ${bundleDiscountSummary.labelEn} on ${visibleBundles.length} Bundles!`
+                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي ${bundleDiscountSummary.labelAr} في قسم مجموعات العناية والروتين (${visibleBundles.length} عروض)!`}
             </strong>
           </div>
           <Link href="/bundles" className="btn-primary" style={{ whiteSpace: 'nowrap' }}>
