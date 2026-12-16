@@ -6,8 +6,11 @@ import {
   OFFERS_CONFIG_KEY,
   calculateBundlePricingSummary,
   enrichAndFilterProducts,
+  evaluateBundlePriceSyncDiff,
   fetchOffersConfig,
+  getBundleComponentIds,
   isBundleProductId,
+  type BundlePriceSyncDiff,
   type OffersConfig,
 } from '@/lib/offersConfig';
 import { upsertProduct } from '@/app/actions/product';
@@ -385,6 +388,109 @@ export async function updateBundleComponents(
     };
 
     return { success: true, config: nextConfig, bundle };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function syncBundlePricesFromComponents(
+  targetBundleIds?: number[]
+): Promise<{
+  success: boolean;
+  updatedCount?: number;
+  skippedCount?: number;
+  syncedDiffs?: BundlePriceSyncDiff[];
+  bundles?: Product[];
+  config?: OffersConfig;
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const [{ data: rawRows, error }, config] = await Promise.all([
+      supabaseAdmin.from('products').select('*').order('id', { ascending: true }),
+      fetchOffersConfig(supabaseAdmin),
+    ]);
+
+    if (error || !rawRows) {
+      throw new Error(error?.message || 'تعذر قراءة المنتجات للمزامنة.');
+    }
+
+    const rowMap = new Map(rawRows.map((row) => [row.id, row]));
+    const allBundleIds = Object.keys(config.bundles).map(Number);
+    const idsToProcess =
+      targetBundleIds && targetBundleIds.length > 0
+        ? Array.from(
+            new Set(
+              targetBundleIds
+                .map(Number)
+                .filter((id) => Number.isInteger(id) && isBundleProductId(config, id))
+            )
+          )
+        : allBundleIds;
+
+    const syncedDiffs: BundlePriceSyncDiff[] = [];
+    let skippedCount = 0;
+    let dbChanged = false;
+
+    for (const bundleId of idsToProcess) {
+      const bundleRow = rowMap.get(bundleId);
+      if (!bundleRow) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const compIds = getBundleComponentIds(config, bundleId);
+      const diff = evaluateBundlePriceSyncDiff(bundleRow, compIds, rowMap);
+      if (diff.missingComponents || diff.nextPrice <= 0) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const stockChanged = Number(bundleRow.stock_quantity ?? 0) !== diff.effectiveStock;
+      if (!diff.hasPriceOrCostChange && !stockChanged) {
+        continue;
+      }
+
+      const updatePayload = {
+        price: diff.nextPrice,
+        original_price: diff.nextOriginalPrice,
+        cost_price: diff.nextCostPrice,
+        stock_quantity: diff.effectiveStock,
+      };
+
+      const { error: updateErr } = await supabaseAdmin
+        .from('products')
+        .update(updatePayload)
+        .eq('id', bundleId);
+
+      if (updateErr) {
+        throw new Error(`فشل تحديث الباندل #${bundleId}: ${updateErr.message}`);
+      }
+
+      Object.assign(bundleRow, updatePayload);
+      dbChanged = true;
+      if (diff.hasPriceOrCostChange) {
+        syncedDiffs.push(diff);
+      }
+    }
+
+    if (dbChanged) {
+      await revalidateStore();
+    }
+
+    const bundles = enrichAndFilterProducts(rawRows, config, {
+      includeHidden: true,
+      onlyBundles: true,
+    }) as Product[];
+
+    return {
+      success: true,
+      updatedCount: syncedDiffs.length,
+      skippedCount,
+      syncedDiffs,
+      bundles,
+      config,
+    };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

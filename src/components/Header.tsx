@@ -36,13 +36,9 @@ export default function Header({ showBundlesNav = false }: { showBundlesNav?: bo
           <Link href="/">{t('nav.home')}</Link>
           <Link href="/products">{t('nav.products')}</Link>
           {showBundlesNav && (
-            <Link href="/bundles" style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>
-              {t('nav.bundles')}
-            </Link>
+            <Link href="/bundles">{t('nav.bundles')}</Link>
           )}
           <Link href="/track">{t('nav.track')}</Link>
-          <Link href="/about">{t('nav.about')}</Link>
-          <Link href="/contact">{t('nav.contact')}</Link>
         </nav>
 
         <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>

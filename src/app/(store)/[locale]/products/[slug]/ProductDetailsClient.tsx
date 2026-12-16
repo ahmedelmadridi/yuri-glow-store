@@ -128,10 +128,10 @@ export default function ProductDetailsClient({
                 lineHeight: 1.5,
               }}
             >
-              <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض باندل خاص:'}</strong>{' '}
+              <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض مجموعة توفير:'}</strong>{' '}
               {locale === 'en'
                 ? 'Already discounted ~5% on top of individual prices (coupon codes do not apply to bundles).'
-                : 'مخفض بالفعل بخصم إضافي ~5% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على الباندلز).'}
+                : 'مخفض بالفعل بخصم إضافي ~5% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على مجموعات العناية والروتين).'}
             </div>
           )}
           
@@ -195,7 +195,7 @@ export default function ProductDetailsClient({
           <h2 style={{ marginBottom: 'var(--spacing-md)', color: 'var(--color-primary-dark)', fontSize: '1.5rem' }}>
             {locale === 'en'
               ? `Included in This Bundle (${bundleComponents.length} items)`
-              : `محتويات هذا الباندل (${bundleComponents.length} منتجات)`}
+              : `محتويات هذه المجموعة (${bundleComponents.length} منتجات)`}
           </h2>
           <div
             style={{

@@ -68,7 +68,7 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
               border: '1px solid rgba(190, 152, 55, 0.65)',
             }}
           >
-            {locale === 'en' ? 'Bundle Offer 🎁' : 'باندل توفير 🎁'}
+            {locale === 'en' ? 'Bundle Offer 🎁' : 'مجموعة توفير 🎁'}
           </div>
         )}
       </Link>

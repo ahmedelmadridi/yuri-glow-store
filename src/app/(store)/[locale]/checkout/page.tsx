@@ -248,7 +248,7 @@ export default function CheckoutPage() {
       setCouponError(
         locale === 'en'
           ? 'Coupon codes cannot be applied to bundles and routines.'
-          : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها مخفضة بالفعل.'
+          : 'أكواد الخصم غير متاحة على مجموعات العناية والروتين لأنها مخفضة بالفعل.'
       );
       setAppliedCoupon(null);
       return;
@@ -580,7 +580,7 @@ ${orderItemsText}
                       {product.name} (x{item.quantity})
                       {item.product.is_bundle ? (
                         <span style={{ fontSize: '0.75rem', color: 'var(--color-primary-dark)', marginInlineStart: '6px', fontWeight: 600 }}>
-                          {locale === 'en' ? '[Bundle]' : '[باندل]'}
+                          {locale === 'en' ? '[Bundle]' : '[مجموعة]'}
                         </span>
                       ) : null}
                     </span>
@@ -621,7 +621,7 @@ ${orderItemsText}
               <div style={{ backgroundColor: '#fff8e1', color: '#8a6d1a', border: '1px solid #ffe082', padding: '10px 12px', borderRadius: '6px', fontSize: '0.86rem', lineHeight: 1.5 }}>
                 {locale === 'en'
                   ? 'Coupon codes cannot be used on bundles and routines, as they already include an extra 5% bundle discount.'
-                  : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها تشمل بالفعل خصماً إضافياً 5%.'}
+                  : 'أكواد الخصم غير متاحة على مجموعات العناية والروتين لأنها تشمل بالفعل خصماً إضافياً 5%.'}
               </div>
             ) : !appliedCoupon ? (
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -669,7 +669,7 @@ ${orderItemsText}
               <div style={{ fontSize: '0.8rem', color: '#8a6d1a', marginTop: '6px' }}>
                 {locale === 'en'
                   ? `Note: Coupon discounts apply only to regular items (${formatPrice(nonBundleSubtotal, locale)}) and exclude bundles.`
-                  : `ملاحظة: كود الخصم يُطبق على المنتجات الفردية فقط (${formatPrice(nonBundleSubtotal, locale)}) ولا يشمل الباندلز.`}
+                  : `ملاحظة: كود الخصم يُطبق على المنتجات الفردية فقط (${formatPrice(nonBundleSubtotal, locale)}) ولا يشمل مجموعات العناية.`}
               </div>
             )}
             {couponError && <div style={{ color: '#e74c3c', fontSize: '0.8rem', marginTop: '4px' }}>{couponError}</div>}

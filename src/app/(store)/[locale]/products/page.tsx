@@ -105,11 +105,11 @@ export default async function ProductsPage({
             <strong style={{ color: 'var(--color-primary-dark)', fontSize: '1.05rem' }}>
               {locale === 'en'
                 ? `🎁 Looking for a full routine? Save an extra 5% on ${visibleBundles.length} Bundles!`
-                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي 5% في قسم الباندلز (${visibleBundles.length} عروض)!`}
+                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي 5% في قسم مجموعات العناية والروتين (${visibleBundles.length} عروض)!`}
             </strong>
           </div>
           <Link href="/bundles" className="btn-primary" style={{ whiteSpace: 'nowrap' }}>
-            {locale === 'en' ? 'Shop Bundles & Routines' : 'تصفحي الباندلز والروتينز'}
+            {locale === 'en' ? 'Shop Bundles & Routines' : 'تصفحي مجموعات العناية والروتين'}
           </Link>
         </div>
       )}

@@ -121,6 +121,19 @@ export default async function Home({
 
       <ShopByConcern />
 
+      <section className={styles.section} style={{ paddingTop: 0 }}>
+        <div className="container">
+          <h2 className={styles.sectionTitle}>
+            <LocalizedText path="home.bestSellers" fallback="الأكثر مبيعاً" />
+          </h2>
+          <div className={styles.productGrid}>
+          {featuredProducts.slice(0, 6).map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+          </div>
+        </div>
+      </section>
+
       {showBundlesSection && featuredBundles.length > 0 && (
         <section
           className={styles.section}
@@ -148,12 +161,12 @@ export default async function Home({
                 {locale === 'en' ? '🎁 Extra 5% Bundle Discount' : '🎁 خصم إضافي 5% عن القطع منفردة'}
               </span>
               <h2 className={styles.sectionTitle} style={{ marginBottom: '8px' }}>
-                {locale === 'en' ? 'Curated Bundles & Routines' : 'الباندلز والروتينز المختارة'}
+                {locale === 'en' ? 'Curated Bundles & Routines' : 'مجموعات العناية والروتين'}
               </h2>
               <p style={{ color: 'var(--color-text-light)', margin: 0 }}>
                 {locale === 'en'
                   ? 'Complete skincare & haircare sets built for real results and extra savings.'
-                  : 'روتينات متكاملة متوافقة المكونات لتوفير أكبر ونتائج أسرع.'}
+                  : 'مجموعات متكاملة متوافقة المكونات لتوفير أكبر ونتائج أسرع.'}
               </p>
             </div>
             <div className={styles.productGrid}>
@@ -165,25 +178,12 @@ export default async function Home({
               <Link href="/bundles" className="btn-primary">
                 {locale === 'en'
                   ? `View All Bundles & Routines (${bundleProducts.length})`
-                  : `عرض جميع الباندلز والروتينز (${bundleProducts.length})`}
+                  : `عرض جميع مجموعات العناية والروتين (${bundleProducts.length})`}
               </Link>
             </div>
           </div>
         </section>
       )}
-
-      <section className={styles.section} style={{ paddingTop: showBundlesSection ? 'var(--spacing-3xl)' : 0 }}>
-        <div className="container">
-          <h2 className={styles.sectionTitle}>
-            <LocalizedText path="home.bestSellers" fallback="الأكثر مبيعاً" />
-          </h2>
-          <div className={styles.productGrid}>
-          {featuredProducts.slice(0, 6).map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-          </div>
-        </div>
-      </section>
 
       {testimonials && testimonials.length > 0 && (
         <section className={styles.section} style={{ backgroundColor: '#fcfbf4' }}>

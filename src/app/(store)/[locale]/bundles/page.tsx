@@ -54,20 +54,20 @@ export default async function BundlesPage({
             marginBottom: '12px',
           }}
         >
-          {isEn ? '🎁 Extra 5% Bundle Discount' : '🎁 خصم إضافي 5% على الروتينات الكاملة'}
+          {isEn ? '🎁 Extra 5% Bundle Discount' : '🎁 خصم إضافي 5% على مجموعات العناية والروتين'}
         </span>
         <h1 className={styles.sectionTitle} style={{ marginBottom: '10px' }}>
-          {isEn ? 'Curated Bundles & Routines' : 'الباندلز والروتينز المختارة'}
+          {isEn ? 'Curated Bundles & Routines' : 'مجموعات العناية والروتين'}
         </h1>
         <p style={{ color: 'var(--color-text-light)', maxWidth: '680px', margin: '0 auto 14px auto', lineHeight: 1.6 }}>
           {isEn
             ? 'Complete Korean skincare & haircare routines curated by ingredient compatibility — already discounted ~5% on top of current item prices.'
-            : 'روتينات متكاملة للعناية بالبشرة والشعر متوافقة في المكونات، وبخصم إضافي ~5% عن أسعار القطع منفردة (مع شحن مجاني للطلبات من 3,000 ج.م).'}
+            : 'مجموعات متكاملة للعناية بالبشرة والشعر متوافقة في المكونات، وبخصم إضافي ~5% عن أسعار القطع منفردة (مع شحن مجاني للطلبات من 3,000 ج.م).'}
         </p>
         <p style={{ color: '#8a6d1a', fontSize: '0.85rem', margin: 0 }}>
           {isEn
             ? 'Note: Coupon codes cannot be combined with bundle offers.'
-            : 'ملاحظة: أكواد الخصم غير سارية على عروض الباندلز لأنها مخفضة بالفعل.'}
+            : 'ملاحظة: أكواد الخصم غير سارية على عروض المجموعات لأنها مخفضة بالفعل.'}
         </p>
       </div>
 
@@ -83,7 +83,7 @@ export default async function BundlesPage({
         >
           <div style={{ fontSize: '2.5rem', marginBottom: '12px' }}>✨</div>
           <h2 style={{ color: 'var(--color-primary-dark)', marginBottom: '8px' }}>
-            {isEn ? 'No Bundle Offers Available Right Now' : 'لا توجد عروض باندلز متاحة حالياً'}
+            {isEn ? 'No Bundle Offers Available Right Now' : 'لا توجد عروض مجموعات متاحة حالياً'}
           </h2>
           <p style={{ color: 'var(--color-text-light)', marginBottom: '20px' }}>
             {isEn

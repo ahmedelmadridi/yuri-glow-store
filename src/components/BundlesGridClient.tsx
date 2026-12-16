@@ -60,7 +60,7 @@ export default function BundlesGridClient({ bundles }: BundlesGridClientProps) {
             onClick={() => setSelectedCategory('all')}
           >
             <span>🎁</span>
-            <span>{locale === 'en' ? `All Bundles (${bundles.length})` : `جميع الباندلز (${bundles.length})`}</span>
+            <span>{locale === 'en' ? `All Bundles (${bundles.length})` : `جميع المجموعات (${bundles.length})`}</span>
           </button>
           {categories.map((cat) => {
             const count = bundles.filter((b) => b.category === cat).length;

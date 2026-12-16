@@ -4,7 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Product } from '@/data/products';
-import type { OffersConfig } from '@/lib/offersConfig';
+import {
+  evaluateBundlePriceSyncDiff,
+  type BundlePriceSyncDiff,
+  type OffersConfig,
+} from '@/lib/offersConfig';
 import {
   setBulkProductsVisibility,
   toggleBundlesSectionEnabled,
@@ -15,6 +19,7 @@ import { formatPrice } from '@/utils/format';
 import { createProductSlug } from '@/utils/slug';
 import BundleCreatorModal from './BundleCreatorModal';
 import BundleEditComponentsModal from './BundleEditComponentsModal';
+import BundleSyncPricesModal from './BundleSyncPricesModal';
 
 interface BundlesManagerProps {
   initialConfig: OffersConfig;
@@ -40,6 +45,7 @@ export default function BundlesManager({
   const [previewImage, setPreviewImage] = useState<{ src: string; title: string } | null>(null);
   const [isCreatorOpen, setIsCreatorOpen] = useState(false);
   const [editingComponentsBundle, setEditingComponentsBundle] = useState<Product | null>(null);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   useEffect(() => {
@@ -49,6 +55,28 @@ export default function BundlesManager({
   useEffect(() => {
     setBundles(initialBundles);
   }, [initialBundles]);
+
+  const productLookupMap = useMemo(
+    () => new Map(Object.values(productsById).map((p) => [p.id, p])),
+    [productsById]
+  );
+
+  const { priceDiffByBundleId, outOfSyncDiffs } = useMemo(() => {
+    const map = new Map<number, BundlePriceSyncDiff>();
+    const diffs: BundlePriceSyncDiff[] = [];
+    for (const bundle of bundles) {
+      const diff = evaluateBundlePriceSyncDiff(
+        bundle,
+        bundle.bundle_component_ids || [],
+        productLookupMap
+      );
+      map.set(bundle.id, diff);
+      if (diff.hasPriceOrCostChange && !diff.missingComponents) {
+        diffs.push(diff);
+      }
+    }
+    return { priceDiffByBundleId: map, outOfSyncDiffs: diffs };
+  }, [bundles, productLookupMap]);
 
   const availableComponentProducts = useMemo(
     () =>
@@ -288,9 +316,35 @@ export default function BundlesManager({
             <span style={{ color: '#b71c1c' }}>مخفي: <strong>{stats.hidden}</strong></span>
             <span>|</span>
             <span style={{ color: '#e65100' }}>ناقص مخزون: <strong>{stats.outOfStock}</strong></span>
+            {outOfSyncDiffs.length > 0 && (
+              <>
+                <span>|</span>
+                <span style={{ color: '#b45309', fontWeight: 700 }}>
+                  ⚠️ يحتاج مزامنة سعر: {outOfSyncDiffs.length}
+                </span>
+              </>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setIsSyncModalOpen(true)}
+              disabled={isBusy}
+              style={{
+                backgroundColor: outOfSyncDiffs.length > 0 ? '#fff3cd' : '#eef6ff',
+                color: outOfSyncDiffs.length > 0 ? '#856404' : '#1b4f72',
+                border: `1px solid ${outOfSyncDiffs.length > 0 ? '#ffe082' : '#bbdefb'}`,
+                padding: '8px 14px',
+                borderRadius: '6px',
+                fontWeight: 700,
+                cursor: isBusy ? 'wait' : 'pointer',
+              }}
+            >
+              {outOfSyncDiffs.length > 0
+                ? `🔄 مزامنة الأسعار (${outOfSyncDiffs.length})`
+                : '🔄 مزامنة الأسعار مع المكونات'}
+            </button>
             <button
               type="button"
               onClick={() => handleBulkVisibility(true)}
@@ -378,6 +432,7 @@ export default function BundlesManager({
             const netProfit = bundle.price - cost;
             const effectiveStock = bundle.stock_quantity ?? 0;
             const canPreviewStore = config.bundles_section_enabled && !isHidden;
+            const priceSyncDiff = priceDiffByBundleId.get(bundle.id);
 
             return (
               <div
@@ -457,6 +512,27 @@ export default function BundlesManager({
                 </div>
 
                 <div style={{ padding: '12px 14px', fontSize: '0.84rem', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+                  {priceSyncDiff?.hasPriceOrCostChange && !priceSyncDiff.missingComponents && (
+                    <div
+                      style={{
+                        backgroundColor: '#fff8e1',
+                        border: '1px solid #ffe082',
+                        color: '#795548',
+                        borderRadius: '8px',
+                        padding: '6px 10px',
+                        fontSize: '0.8rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      ⚠️ تغيرت أسعار المكونات: السعر المقترح الآن{' '}
+                      <strong>{formatPrice(priceSyncDiff.nextPrice)}</strong>
+                      {priceSyncDiff.nextOriginalPrice != null && (
+                        <> (من {formatPrice(priceSyncDiff.nextOriginalPrice)})</>
+                      )}{' '}
+                      • تكلفة {formatPrice(priceSyncDiff.nextCostPrice)}
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', justifyContent: 'space-between', backgroundColor: '#fafafa', padding: '8px 10px', borderRadius: '8px' }}>
                     <span>التكلفة: <strong>{formatPrice(cost)}</strong></span>
                     <span>صافي الربح: <strong style={{ color: netProfit > 0 ? '#2e7d32' : '#c62828' }}>{formatPrice(netProfit)}</strong></span>
@@ -610,6 +686,22 @@ export default function BundlesManager({
             setConfig(nextConfig);
             setEditingComponentsBundle(null);
             setStatusMessage(`✅ تم تحديث مكونات الباندل #${updatedBundle.id} بنجاح.`);
+            router.refresh();
+          }}
+        />
+      )}
+
+      {isSyncModalOpen && (
+        <BundleSyncPricesModal
+          diffs={outOfSyncDiffs}
+          onClose={() => setIsSyncModalOpen(false)}
+          onSynced={({ updatedCount, bundles: nextBundles, config: nextConfig }) => {
+            setBundles(nextBundles);
+            setConfig(nextConfig);
+            setIsSyncModalOpen(false);
+            setStatusMessage(
+              `✅ تمت مزامنة أسعار وتكاليف ${updatedCount} باندل مع أحدث أسعار المكونات الفردية.`
+            );
             router.refresh();
           }}
         />

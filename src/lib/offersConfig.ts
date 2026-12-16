@@ -255,6 +255,91 @@ export function calculateBundlePricingSummary(
   };
 }
 
+export interface BundlePriceSyncDiff {
+  bundleId: number;
+  name: string;
+  currentPrice: number;
+  nextPrice: number;
+  currentOriginalPrice: number | null;
+  nextOriginalPrice: number | null;
+  currentCostPrice: number;
+  nextCostPrice: number;
+  nextNetProfit: number;
+  effectiveStock: number;
+  hasPriceOrCostChange: boolean;
+  missingComponents: boolean;
+}
+
+/**
+ * Compares a bundle's stored pricing/cost against the current prices/costs of its components.
+ */
+export function evaluateBundlePriceSyncDiff(
+  bundle: {
+    id: number;
+    name: string;
+    price: number;
+    original_price?: number | null;
+    cost_price?: number | null;
+  },
+  componentIds: number[],
+  productsById: ReadonlyMap<
+    number,
+    { id: number; price: number; cost_price?: number | null; stock_quantity?: number | null }
+  >
+): BundlePriceSyncDiff {
+  const components = componentIds
+    .map((cid) => productsById.get(cid))
+    .filter(
+      (c): c is { id: number; price: number; cost_price?: number | null; stock_quantity?: number | null } =>
+        Boolean(c)
+    );
+
+  const missingComponents = componentIds.length === 0 || components.length !== componentIds.length;
+  if (missingComponents) {
+    return {
+      bundleId: bundle.id,
+      name: bundle.name,
+      currentPrice: Number(bundle.price || 0),
+      nextPrice: Number(bundle.price || 0),
+      currentOriginalPrice: bundle.original_price ?? null,
+      nextOriginalPrice: bundle.original_price ?? null,
+      currentCostPrice: Math.round(Number(bundle.cost_price ?? 0)),
+      nextCostPrice: Math.round(Number(bundle.cost_price ?? 0)),
+      nextNetProfit: Number(bundle.price || 0) - Math.round(Number(bundle.cost_price ?? 0)),
+      effectiveStock: 0,
+      hasPriceOrCostChange: false,
+      missingComponents: true,
+    };
+  }
+
+  const summary = calculateBundlePricingSummary(components);
+  const currentPrice = Math.round(Number(bundle.price || 0));
+  const currentOriginalPrice = bundle.original_price != null ? Math.round(Number(bundle.original_price)) : null;
+  const nextOriginalPrice =
+    summary.originalPrice > summary.discountedPrice ? summary.originalPrice : null;
+  const currentCostPrice = Math.round(Number(bundle.cost_price ?? 0));
+
+  const hasPriceOrCostChange =
+    currentPrice !== summary.discountedPrice ||
+    currentOriginalPrice !== nextOriginalPrice ||
+    currentCostPrice !== summary.totalCost;
+
+  return {
+    bundleId: bundle.id,
+    name: bundle.name,
+    currentPrice,
+    nextPrice: summary.discountedPrice,
+    currentOriginalPrice,
+    nextOriginalPrice,
+    currentCostPrice,
+    nextCostPrice: summary.totalCost,
+    nextNetProfit: summary.netProfit,
+    effectiveStock: summary.effectiveStock,
+    hasPriceOrCostChange,
+    missingComponents: false,
+  };
+}
+
 export interface ProductEnrichmentOptions {
   includeHidden?: boolean;
   includeBundles?: boolean;

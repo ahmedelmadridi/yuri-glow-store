@@ -271,7 +271,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
           error:
             locale === 'en'
               ? 'Coupon codes cannot be applied to bundles and routines.'
-              : 'أكواد الخصم غير متاحة على الباندلز والروتينز لأنها مخفضة بالفعل.',
+              : 'أكواد الخصم غير متاحة على مجموعات العناية والروتين لأنها مخفضة بالفعل.',
         };
       }
 
