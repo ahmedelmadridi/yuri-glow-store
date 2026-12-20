@@ -13,6 +13,7 @@ export async function revalidateStore() {
   revalidatePath('/bundles')
   revalidatePath('/ar/bundles')
   revalidatePath('/en/bundles')
+  revalidatePath('/(store)/[locale]/products/[slug]', 'page')
   revalidatePath('/sitemap.xml')
   revalidatePath('/api/feed/csv')
   revalidatePath('/admin/products')

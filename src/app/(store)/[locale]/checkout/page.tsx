@@ -17,6 +17,7 @@ import { trackMetric } from '@/app/actions/track';
 import { createOrder, getCartStockSnapshot } from '@/app/actions/orders';
 import { sendGAEvent } from '@next/third-parties/google';
 import { getShippingSettings, getPaymentSettings } from '@/app/actions/settings';
+import { calculateCheckoutPricing } from '@/lib/checkoutPricing';
 import {
   defaultShippingSettings,
   defaultPaymentSettings,
@@ -253,13 +254,19 @@ function CheckoutContent() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const bundleSubtotal = activeItems.reduce(
-    (sum, item) => (item.product.is_bundle ? sum + item.product.price * item.quantity : sum),
-    0
-  );
-  const nonBundleSubtotal = Math.max(0, activeTotalPrice - bundleSubtotal);
-  const hasBundlesInCart = bundleSubtotal > 0;
-  const hasOnlyBundlesInCart = hasBundlesInCart && nonBundleSubtotal <= 0;
+  const initialPricing = calculateCheckoutPricing({
+    items: activeItems.map((item) => ({
+      unitPrice: item.product.price,
+      quantity: item.quantity,
+      isBundle: Boolean(item.product.is_bundle),
+      bundleFreeShipping: Boolean(item.product.bundle_free_shipping),
+    })),
+    couponDiscountPercent: null,
+    baseShippingCost: shippingCost,
+    shippingSettings,
+    paymentSettings,
+  });
+  const hasOnlyBundlesInCart = initialPricing.hasOnlyBundles;
 
   useEffect(() => {
     if (hasOnlyBundlesInCart && appliedCoupon) {
@@ -293,33 +300,30 @@ function CheckoutContent() {
     }
   };
 
-  // Calculate totals (coupons apply only to non-bundle products)
-  const couponDiscountAmount =
-    appliedCoupon && nonBundleSubtotal > 0
-      ? Math.round(nonBundleSubtotal * (appliedCoupon.discount / 100))
-      : 0;
-  const subtotal = Math.max(0, activeTotalPrice - couponDiscountAmount);
-  
-  // Free shipping check based on dynamic settings
-  const isFreeShippingQualified =
-    shippingSettings.free_shipping_enabled &&
-    activeTotalPrice >= shippingSettings.free_shipping_threshold &&
-    (!appliedCoupon || shippingSettings.allow_free_shipping_with_coupon);
+  const pricing = calculateCheckoutPricing({
+    items: activeItems.map((item) => ({
+      unitPrice: item.product.price,
+      quantity: item.quantity,
+      isBundle: Boolean(item.product.is_bundle),
+      bundleFreeShipping: Boolean(item.product.bundle_free_shipping),
+    })),
+    couponDiscountPercent: appliedCoupon?.discount,
+    baseShippingCost: shippingCost,
+    shippingSettings,
+    paymentSettings,
+  });
 
-  const actualShippingCost = isFreeShippingQualified ? 0 : shippingCost;
-  const finalTotal = subtotal + actualShippingCost;
-
-  // Deposit amount for COD based on dynamic settings
-  let depositAmount = 0;
-  if (paymentSettings.cod_deposit_required) {
-    if (isFreeShippingQualified) {
-      depositAmount = paymentSettings.cod_deposit_free_shipping_amount;
-    } else if (paymentSettings.cod_deposit_amount_type === 'fixed') {
-      depositAmount = paymentSettings.cod_deposit_fixed_amount;
-    } else {
-      depositAmount = actualShippingCost;
-    }
-  }
+  const {
+    nonBundleSubtotal,
+    hasBundles: hasBundlesInCart,
+    subtotal,
+    qualifiesForBundleFreeShipping,
+    qualifiesForThresholdFreeShipping,
+    isFreeShippingQualified,
+    actualShippingCost,
+    finalTotal,
+    depositAmount,
+  } = pricing;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -439,6 +443,7 @@ function CheckoutContent() {
 🛍️ <b>المنتجات:</b>
 ${orderItemsText}
 
+🚚 <b>الشحن:</b> ${orderShippingCost === 0 ? 'مجاني 🎁' : formatPrice(orderShippingCost, 'ar')}
 💰 <b>الإجمالي:</b> ${formatPrice(orderFinalTotal, 'ar')} (بما في ذلك الشحن)
       `;
       
@@ -796,6 +801,26 @@ ${orderItemsText}
               )}
             </span>
           </div>
+
+          {qualifiesForBundleFreeShipping && (
+            <div style={{ fontSize: '0.82rem', color: '#1e8449', backgroundColor: '#e8f8f5', padding: '6px 10px', borderRadius: '6px', marginTop: '6px', fontWeight: 600 }}>
+              {locale === 'en'
+                ? '🎁 Free shipping applied via bundle offer!'
+                : '🎁 شحن مجاني مفعّل عبر عرض الباندل!'}
+            </div>
+          )}
+
+          {hasBundlesInCart &&
+            !isFreeShippingQualified &&
+            shippingSettings.free_shipping_enabled &&
+            !qualifiesForThresholdFreeShipping &&
+            activeTotalPrice >= shippingSettings.free_shipping_threshold && (
+              <div style={{ fontSize: '0.8rem', color: '#8a6d1a', backgroundColor: '#fff8e1', border: '1px solid #ffe082', padding: '7px 10px', borderRadius: '6px', marginTop: '6px', lineHeight: 1.5 }}>
+                {locale === 'en'
+                  ? `Note: Free shipping on orders over ${formatPrice(shippingSettings.free_shipping_threshold, locale)} applies to individual products only (${formatPrice(nonBundleSubtotal, locale)}) and excludes bundles.`
+                  : `ملاحظة: الشحن المجاني للطلبات فوق ${formatPrice(shippingSettings.free_shipping_threshold, locale)} ينطبق على المنتجات الفردية فقط (${formatPrice(nonBundleSubtotal, locale)}) ولا يشمل الباندلز.`}
+              </div>
+            )}
           
           <hr className={styles.divider} />
           

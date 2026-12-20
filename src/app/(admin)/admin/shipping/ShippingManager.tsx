@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ShippingSettings, defaultShippingSettings } from '@/data/storeSettingsDefaults';
 import { updateShippingSettings } from '@/app/actions/settings';
@@ -118,8 +119,12 @@ export default function ShippingManager({ initialSettings }: { initialSettings: 
               />
               تفعيل الشحن المجاني التلقائي للطلبات الكبيرة
             </label>
-            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-light)', marginTop: '6px' }}>
-              عند تفعيله، سيحصل العميل على شحن مجاني إذا تجاوز طلبه المبلغ المحدد أدناه.
+            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-light)', marginTop: '6px', lineHeight: 1.5 }}>
+              عند تفعيله، سيحصل العميل على شحن مجاني إذا تجاوز إجمالي <strong>المنتجات الفردية (بدون الباندلز)</strong> المبلغ المحدد أدناه. للتحكم في الشحن المجاني لعروض الباندلز، انتقل إلى{' '}
+              <Link href="/admin/bundles" style={{ color: 'var(--color-primary-dark)', fontWeight: 'bold', textDecoration: 'underline' }}>
+                إدارة الباندلز والعروض
+              </Link>
+              .
             </p>
           </div>
 

@@ -15,6 +15,7 @@ import BundleComponentPicker from './BundleComponentPicker';
 interface BundleCreatorModalProps {
   availableProducts: Product[];
   defaultDiscountPercent?: number;
+  defaultFreeShippingEnabled?: boolean;
   onClose: () => void;
   onCreated: (bundle: Product, nextConfig: OffersConfig) => void;
 }
@@ -22,6 +23,7 @@ interface BundleCreatorModalProps {
 export default function BundleCreatorModal({
   availableProducts,
   defaultDiscountPercent = 5,
+  defaultFreeShippingEnabled = false,
   onClose,
   onCreated,
 }: BundleCreatorModalProps) {
@@ -51,6 +53,7 @@ export default function BundleCreatorModal({
   const [imagePreviewUrl, setImagePreviewUrl] = useState('');
   const [useFirstComponentImage, setUseFirstComponentImage] = useState(false);
   const [galleryFiles, setGalleryFiles] = useState<File[]>([]);
+  const [freeShippingMode, setFreeShippingMode] = useState<'default' | 'free' | 'paid'>('default');
   const [startHidden, setStartHidden] = useState(true);
 
   const [isTranslating, setIsTranslating] = useState(false);
@@ -224,6 +227,10 @@ export default function BundleCreatorModal({
         gallery_images: galleryUrls.length > 0 ? galleryUrls : null,
         componentIds: selectedIds,
         discountPercent: parsedDiscountPct,
+        freeShipping:
+          freeShippingMode === 'default'
+            ? null
+            : freeShippingMode === 'free',
         startHidden,
       });
 
@@ -635,7 +642,24 @@ export default function BundleCreatorModal({
             />
           </div>
 
-          {/* Hidden toggle + Submit */}
+          {/* Free Shipping Option + Hidden toggle + Submit */}
+          <div>
+            <label style={{ display: 'block', marginBottom: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
+              🚚 إعداد الشحن لهذا الباندل
+            </label>
+            <select
+              value={freeShippingMode}
+              onChange={(e) => setFreeShippingMode(e.target.value as 'default' | 'free' | 'paid')}
+              style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--color-border)', backgroundColor: 'white' }}
+            >
+              <option value="default">
+                تبع الإعداد العام للباندلز ({defaultFreeShippingEnabled ? 'شحن مجاني حالياً' : 'شحن عادي حالياً'})
+              </option>
+              <option value="free">شحن مجاني مخصص لهذا الباندل 🚚</option>
+              <option value="paid">شحن عادي مخصص (حسب المحافظة)</option>
+            </select>
+          </div>
+
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '0.92rem', cursor: 'pointer' }}>
             <input
               type="checkbox"

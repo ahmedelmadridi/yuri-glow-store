@@ -6,6 +6,7 @@ import {
   enrichAndFilterProducts,
   fetchOffersConfig,
   getBundleComponentIds,
+  getEffectiveBundleFreeShipping,
   isBundleProductId,
   isProductHidden,
   isProductVisibleOnStorefront,
@@ -39,6 +40,7 @@ export interface Product {
   is_bundle?: boolean;
   bundle_component_ids?: number[];
   bundle_discount_percent?: number;
+  bundle_free_shipping?: boolean;
   is_hidden?: boolean;
 }
 
@@ -121,7 +123,12 @@ export const getProductById = cache(
       ...data,
       stock_quantity: effectiveStock,
       is_bundle: isBundle,
-      ...(isBundle ? { bundle_component_ids: componentIds } : {}),
+      ...(isBundle
+        ? {
+            bundle_component_ids: componentIds,
+            bundle_free_shipping: getEffectiveBundleFreeShipping(offersConfig, id),
+          }
+        : {}),
       is_hidden: isHidden,
     };
   }

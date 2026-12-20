@@ -17,6 +17,7 @@ export type Product = {
   image: string;
   is_bundle?: boolean;
   bundle_component_ids?: number[];
+  bundle_free_shipping?: boolean;
   is_available?: boolean;
 };
 
@@ -30,6 +31,7 @@ export type ProductStockSyncItem = {
   price?: number;
   stock_quantity?: number | null;
   is_bundle?: boolean;
+  bundle_free_shipping?: boolean;
   is_available?: boolean;
 };
 
@@ -109,6 +111,10 @@ function applyProductSyncToItem(
       : undefined;
   const nextPrice = typeof fresh.price === 'number' ? fresh.price : item.product.price;
   const nextIsBundle = fresh.is_bundle !== undefined ? fresh.is_bundle : item.product.is_bundle;
+  const nextBundleFreeShipping =
+    fresh.bundle_free_shipping !== undefined
+      ? fresh.bundle_free_shipping
+      : item.product.bundle_free_shipping;
   const nextIsAvailable =
     fresh.is_available !== undefined ? fresh.is_available : item.product.is_available;
 
@@ -116,6 +122,7 @@ function applyProductSyncToItem(
     item.product.stock_quantity === nextStock &&
     item.product.price === nextPrice &&
     item.product.is_bundle === nextIsBundle &&
+    item.product.bundle_free_shipping === nextBundleFreeShipping &&
     item.product.is_available === nextIsAvailable
   ) {
     return { item, changed: false };
@@ -130,6 +137,9 @@ function applyProductSyncToItem(
         price: nextPrice,
         stock_quantity: nextStock,
         ...(nextIsBundle !== undefined ? { is_bundle: nextIsBundle } : {}),
+        ...(nextBundleFreeShipping !== undefined
+          ? { bundle_free_shipping: nextBundleFreeShipping }
+          : {}),
         ...(nextIsAvailable !== undefined ? { is_available: nextIsAvailable } : {}),
       },
     },

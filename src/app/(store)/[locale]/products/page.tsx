@@ -4,7 +4,11 @@ import Link from 'next/link';
 import styles from '@/app/page.module.css';
 
 import { getProducts } from '@/data/products';
-import { fetchOffersConfig, getStorefrontBundleDiscountSummary } from '@/lib/offersConfig';
+import {
+  fetchOffersConfig,
+  getStorefrontBundleDiscountSummary,
+  getStorefrontBundleFreeShippingSummary,
+} from '@/lib/offersConfig';
 import { supabase } from '@/lib/supabase';
 import SearchBar from '@/components/SearchBar';
 import SortableProductGrid from '@/components/SortableProductGrid';
@@ -40,9 +44,14 @@ export default async function ProductsPage({
     fetchOffersConfig(supabase),
   ]);
   const showBundlesBanner = offersConfig.bundles_section_enabled && visibleBundles.length > 0;
+  const visibleBundleIds = visibleBundles.map((b) => b.id);
   const bundleDiscountSummary = getStorefrontBundleDiscountSummary(
     offersConfig,
-    visibleBundles.map((b) => b.id)
+    visibleBundleIds
+  );
+  const bundleFreeShippingSummary = getStorefrontBundleFreeShippingSummary(
+    offersConfig,
+    visibleBundleIds
   );
   
   // Fetch ratings
@@ -108,8 +117,8 @@ export default async function ProductsPage({
           <div>
             <strong style={{ color: 'var(--color-primary-dark)', fontSize: '1.05rem' }}>
               {locale === 'en'
-                ? `🎁 Looking for a full routine? Save an extra ${bundleDiscountSummary.labelEn} on ${visibleBundles.length} Bundles!`
-                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي ${bundleDiscountSummary.labelAr} في قسم مجموعات العناية والروتين (${visibleBundles.length} عروض)!`}
+                ? `🎁 Looking for a full routine? Save an extra ${bundleDiscountSummary.labelEn}${bundleFreeShippingSummary.allFree ? ' + Free Shipping 🚚' : bundleFreeShippingSummary.someFree ? ' (+ Free Shipping on selected sets 🚚)' : ''} on ${visibleBundles.length} Bundles!`
+                : `🎁 عايزة روتين كامل بسعر أوفر؟ خصم إضافي ${bundleDiscountSummary.labelAr}${bundleFreeShippingSummary.allFree ? ' + شحن مجاني 🚚' : bundleFreeShippingSummary.someFree ? ' (+ شحن مجاني على عروض مختارة 🚚)' : ''} في قسم مجموعات العناية والروتين (${visibleBundles.length} عروض)!`}
             </strong>
           </div>
           <Link href="/bundles" className="btn-primary" style={{ whiteSpace: 'nowrap' }}>

@@ -86,6 +86,25 @@ export default function ProductCard({ product: rawProduct }: ProductCardProps) {
             {locale === 'en' ? 'Bundle Offer 🎁' : 'مجموعة توفير 🎁'}
           </div>
         )}
+        {rawProduct.is_bundle && rawProduct.bundle_free_shipping && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '10px',
+              insetInlineEnd: '10px',
+              backgroundColor: 'rgba(30, 132, 73, 0.92)',
+              color: '#FFFFFF',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              zIndex: 9,
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.16)',
+            }}
+          >
+            {locale === 'en' ? 'Free Shipping 🚚' : 'شحن مجاني 🚚'}
+          </div>
+        )}
       </Link>
       <div className={styles.productInfo}>
         <div className={styles.productCategory}>{product.category}</div>

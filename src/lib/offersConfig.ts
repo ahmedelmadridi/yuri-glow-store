@@ -7,10 +7,12 @@ export const DEFAULT_BUNDLE_DISCOUNT_PERCENT = 5;
 export interface BundleOfferMeta {
   componentIds: number[];
   discountPercent?: number;
+  freeShipping?: boolean;
 }
 
 export interface OffersConfig {
   bundles_section_enabled: boolean;
+  bundles_free_shipping_enabled: boolean;
   default_bundle_discount_percent: number;
   hidden_product_ids: number[];
   bundle_order: number[];
@@ -19,6 +21,7 @@ export interface OffersConfig {
 
 export const defaultOffersConfig: OffersConfig = {
   bundles_section_enabled: false,
+  bundles_free_shipping_enabled: false,
   default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
   hidden_product_ids: [],
   bundle_order: [],
@@ -42,6 +45,7 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
   if (!raw || typeof raw !== 'string') {
     return {
       bundles_section_enabled: defaultOffersConfig.bundles_section_enabled,
+      bundles_free_shipping_enabled: defaultOffersConfig.bundles_free_shipping_enabled,
       default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
       hidden_product_ids: [],
       bundle_order: [],
@@ -71,9 +75,12 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
           : [];
         if (componentIds.length > 0) {
           const customPct = normalizeDiscountPercent(meta?.discountPercent);
+          const customFreeShipping =
+            typeof meta?.freeShipping === 'boolean' ? meta.freeShipping : undefined;
           bundles[String(bundleId)] = {
             componentIds,
             ...(customPct !== undefined ? { discountPercent: customPct } : {}),
+            ...(customFreeShipping !== undefined ? { freeShipping: customFreeShipping } : {}),
           };
         }
       }
@@ -89,6 +96,7 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
 
     return {
       bundles_section_enabled: Boolean(parsed.bundles_section_enabled),
+      bundles_free_shipping_enabled: Boolean(parsed.bundles_free_shipping_enabled),
       default_bundle_discount_percent:
         normalizeDiscountPercent(parsed.default_bundle_discount_percent) ??
         DEFAULT_BUNDLE_DISCOUNT_PERCENT,
@@ -99,6 +107,7 @@ export function parseOffersConfig(raw?: string | null): OffersConfig {
   } catch {
     return {
       bundles_section_enabled: defaultOffersConfig.bundles_section_enabled,
+      bundles_free_shipping_enabled: defaultOffersConfig.bundles_free_shipping_enabled,
       default_bundle_discount_percent: DEFAULT_BUNDLE_DISCOUNT_PERCENT,
       hidden_product_ids: [],
       bundle_order: [],
@@ -151,6 +160,62 @@ export function getEffectiveBundleDiscountPercent(
 
 export function hasCustomBundleDiscount(config: OffersConfig, bundleId: number): boolean {
   return config.bundles[String(bundleId)]?.discountPercent !== undefined;
+}
+
+export function getEffectiveBundleFreeShipping(
+  config: OffersConfig,
+  bundleId: number
+): boolean {
+  const meta = config.bundles[String(bundleId)];
+  if (!meta) return false;
+  if (typeof meta.freeShipping === 'boolean') {
+    return meta.freeShipping;
+  }
+  return Boolean(config.bundles_free_shipping_enabled);
+}
+
+export function hasCustomBundleFreeShipping(
+  config: OffersConfig,
+  bundleId: number
+): boolean {
+  return typeof config.bundles[String(bundleId)]?.freeShipping === 'boolean';
+}
+
+/**
+ * Summarizes whether all, some, or none of the visible bundles include free shipping.
+ */
+export function getStorefrontBundleFreeShippingSummary(
+  config: OffersConfig,
+  visibleBundleIds: number[]
+): {
+  allFree: boolean;
+  someFree: boolean;
+  noneFree: boolean;
+  freeCount: number;
+} {
+  if (visibleBundleIds.length === 0) {
+    const enabled = Boolean(config.bundles_free_shipping_enabled);
+    return {
+      allFree: enabled,
+      someFree: false,
+      noneFree: !enabled,
+      freeCount: 0,
+    };
+  }
+
+  let freeCount = 0;
+  for (const id of visibleBundleIds) {
+    if (getEffectiveBundleFreeShipping(config, id)) {
+      freeCount += 1;
+    }
+  }
+
+  return {
+    allFree: freeCount === visibleBundleIds.length,
+    someFree: freeCount > 0 && freeCount < visibleBundleIds.length,
+    noneFree: freeCount === 0,
+    freeCount,
+  };
 }
 
 /**
@@ -499,6 +564,7 @@ export function enrichAndFilterProducts<
     is_bundle?: boolean;
     bundle_component_ids?: number[];
     bundle_discount_percent?: number;
+    bundle_free_shipping?: boolean;
     is_hidden?: boolean;
   }
 > {
@@ -526,6 +592,7 @@ export function enrichAndFilterProducts<
         ? {
             bundle_component_ids: componentIds,
             bundle_discount_percent: getEffectiveBundleDiscountPercent(config, p.id),
+            bundle_free_shipping: getEffectiveBundleFreeShipping(config, p.id),
           }
         : {}),
       is_hidden: isHidden,

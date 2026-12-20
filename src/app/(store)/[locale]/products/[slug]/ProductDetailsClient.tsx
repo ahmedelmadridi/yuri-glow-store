@@ -117,12 +117,13 @@ export default function ProductDetailsClient({
 
           {rawProduct.is_bundle && (() => {
             const effectivePct = rawProduct.bundle_discount_percent ?? calculatedDiscount ?? 5;
+            const hasFreeShipping = Boolean(rawProduct.bundle_free_shipping);
             return (
               <div
                 style={{
-                  backgroundColor: '#fbf7ea',
-                  border: '1px solid rgba(190, 152, 55, 0.45)',
-                  color: '#6e5822',
+                  backgroundColor: hasFreeShipping ? '#e8f8f5' : '#fbf7ea',
+                  border: `1px solid ${hasFreeShipping ? '#a3e4d7' : 'rgba(190, 152, 55, 0.45)'}`,
+                  color: hasFreeShipping ? '#1e8449' : '#6e5822',
                   borderRadius: '8px',
                   padding: '10px 14px',
                   fontSize: '0.9rem',
@@ -130,10 +131,22 @@ export default function ProductDetailsClient({
                   lineHeight: 1.5,
                 }}
               >
-                <strong>{locale === 'en' ? '🎁 Bundle Offer:' : '🎁 عرض مجموعة توفير:'}</strong>{' '}
-                {locale === 'en'
-                  ? `Already discounted ~${effectivePct}% on top of individual prices (coupon codes do not apply to bundles).`
-                  : `مخفض بالفعل بخصم إضافي ~${effectivePct}% عن سعر القطع منفردة (لا تنطبق أكواد الخصم على مجموعات العناية والروتين).`}
+                <strong>
+                  {hasFreeShipping
+                    ? locale === 'en'
+                      ? '🎁 Bundle Offer + Free Shipping 🚚:'
+                      : '🎁 عرض مجموعة توفير + شحن مجاني 🚚:'
+                    : locale === 'en'
+                      ? '🎁 Bundle Offer:'
+                      : '🎁 عرض مجموعة توفير:'}
+                </strong>{' '}
+                {hasFreeShipping
+                  ? locale === 'en'
+                    ? `Already discounted ~${effectivePct}% on top of individual prices and includes FREE shipping (coupon codes do not apply to bundles).`
+                    : `مخفض بالفعل بخصم إضافي ~${effectivePct}% عن سعر القطع منفردة ويشمل شحن مجاني (لا تنطبق أكواد الخصم على مجموعات العناية والروتين).`
+                  : locale === 'en'
+                    ? `Already discounted ~${effectivePct}% on top of individual prices (coupon codes and order-threshold free shipping do not apply to bundles).`
+                    : `مخفض بالفعل بخصم إضافي ~${effectivePct}% عن سعر القطع منفردة (أكواد الخصم والشحن المجاني للطلبات فوق الحد الأدنى لا تنطبق على مجموعات العناية والروتين).`}
               </div>
             );
           })()}
@@ -173,8 +186,14 @@ export default function ProductDetailsClient({
               <span>{t('product.authenticGuarantee')}</span>
             </div>
             <div className={styles.featureItem}>
-              <span className={styles.featureIcon}>🚗</span>
-              <span>{t('product.fastDelivery')}</span>
+              <span className={styles.featureIcon}>{rawProduct.is_bundle && rawProduct.bundle_free_shipping ? '🚚' : '🚗'}</span>
+              <span>
+                {rawProduct.is_bundle && rawProduct.bundle_free_shipping
+                  ? locale === 'en'
+                    ? 'Free shipping included on this bundle'
+                    : 'شحن مجاني مشمول لهذا العرض'
+                  : t('product.fastDelivery')}
+              </span>
             </div>
             <div className={styles.featureItem}>
               <span className={styles.featureIcon}>💳</span>

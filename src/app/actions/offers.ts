@@ -11,6 +11,7 @@ import {
   fetchOffersConfig,
   getBundleComponentIds,
   getEffectiveBundleDiscountPercent,
+  getEffectiveBundleFreeShipping,
   hasCustomBundleDiscount,
   isBundleProductId,
   normalizeBundleOrderIds,
@@ -213,6 +214,7 @@ export interface CreateBundleOfferInput {
   gallery_images?: string[] | null;
   componentIds: number[];
   discountPercent?: number | null;
+  freeShipping?: boolean | null;
   startHidden?: boolean;
 }
 
@@ -292,12 +294,15 @@ export async function createBundleOffer(
 
     const shouldStoreCustomPct =
       customPct !== undefined && customPct !== config.default_bundle_discount_percent;
+    const customFreeShipping =
+      typeof input.freeShipping === 'boolean' ? input.freeShipping : undefined;
 
     const nextBundlesMap = {
       ...config.bundles,
       [String(savedProduct.id)]: {
         componentIds: cleanIds,
         ...(shouldStoreCustomPct ? { discountPercent: customPct } : {}),
+        ...(customFreeShipping !== undefined ? { freeShipping: customFreeShipping } : {}),
       },
     };
     const nextAllBundleIds = Object.keys(nextBundlesMap).map(Number);
@@ -324,6 +329,7 @@ export async function createBundleOffer(
       is_bundle: true,
       bundle_component_ids: cleanIds,
       bundle_discount_percent: effectiveDiscountPct,
+      bundle_free_shipping: getEffectiveBundleFreeShipping(nextConfig, savedProduct.id),
       is_hidden: shouldHide,
     };
 
@@ -417,6 +423,9 @@ export async function updateBundleComponents(
         [String(bundleProductId)]: {
           componentIds: cleanIds,
           ...(shouldKeepCustom ? { discountPercent: nextCustomPct } : {}),
+          ...(typeof existingMeta?.freeShipping === 'boolean'
+            ? { freeShipping: existingMeta.freeShipping }
+            : {}),
         },
       },
     };
@@ -430,6 +439,7 @@ export async function updateBundleComponents(
       is_bundle: true,
       bundle_component_ids: cleanIds,
       bundle_discount_percent: getEffectiveBundleDiscountPercent(nextConfig, bundleProductId),
+      bundle_free_shipping: getEffectiveBundleFreeShipping(nextConfig, bundleProductId),
       is_hidden: nextConfig.hidden_product_ids.includes(bundleProductId),
     };
 
@@ -584,7 +594,10 @@ export async function updateGlobalBundleDiscountPercent(
     for (const [key, meta] of Object.entries(config.bundles)) {
       const id = Number(key);
       if (applyToCustomBundles) {
-        nextBundles[key] = { componentIds: meta.componentIds };
+        nextBundles[key] = {
+          componentIds: meta.componentIds,
+          ...(typeof meta.freeShipping === 'boolean' ? { freeShipping: meta.freeShipping } : {}),
+        };
         targetIds.push(id);
       } else {
         const hadCustom = hasCustomBundleDiscount(config, id);
@@ -652,12 +665,119 @@ export async function updateSingleBundleDiscountPercent(
         [String(bundleId)]: {
           componentIds: existingMeta.componentIds,
           ...(nextPct !== undefined ? { discountPercent: nextPct } : {}),
+          ...(typeof existingMeta.freeShipping === 'boolean'
+            ? { freeShipping: existingMeta.freeShipping }
+            : {}),
         },
       },
     };
 
     await saveOffersConfig(nextConfig);
     const { bundles } = await recalculateBundlesInDb(nextConfig, [bundleId]);
+    await revalidateStore();
+
+    const bundle = bundles.find((b) => b.id === bundleId);
+    return { success: true, config: nextConfig, bundles, bundle };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+async function fetchEnrichedBundlesForAdmin(config: OffersConfig): Promise<Product[]> {
+  const { data: rawRows, error } = await supabaseAdmin
+    .from('products')
+    .select('*')
+    .order('id', { ascending: true });
+
+  if (error || !rawRows) {
+    throw new Error(error?.message || 'تعذر قراءة المنتجات.');
+  }
+
+  return enrichAndFilterProducts(rawRows, config, {
+    includeHidden: true,
+    onlyBundles: true,
+  }) as Product[];
+}
+
+export async function updateGlobalBundleFreeShipping(
+  enabled: boolean,
+  applyToCustomBundles: boolean = false
+): Promise<{
+  success: boolean;
+  config?: OffersConfig;
+  bundles?: Product[];
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const nextBundles: OffersConfig['bundles'] = {};
+
+    for (const [key, meta] of Object.entries(config.bundles)) {
+      if (applyToCustomBundles) {
+        nextBundles[key] = {
+          componentIds: meta.componentIds,
+          ...(meta.discountPercent !== undefined ? { discountPercent: meta.discountPercent } : {}),
+        };
+      } else {
+        nextBundles[key] = { ...meta };
+      }
+    }
+
+    const nextConfig: OffersConfig = {
+      ...config,
+      bundles_free_shipping_enabled: Boolean(enabled),
+      bundles: nextBundles,
+    };
+
+    await saveOffersConfig(nextConfig);
+    const bundles = await fetchEnrichedBundlesForAdmin(nextConfig);
+    await revalidateStore();
+
+    return { success: true, config: nextConfig, bundles };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateSingleBundleFreeShipping(
+  bundleId: number,
+  customFreeShipping: boolean | null
+): Promise<{
+  success: boolean;
+  config?: OffersConfig;
+  bundles?: Product[];
+  bundle?: Product;
+  error?: string;
+}> {
+  await requireAdmin();
+  try {
+    const config = await fetchOffersConfig(supabaseAdmin);
+    const existingMeta = config.bundles[String(bundleId)];
+    if (!existingMeta) {
+      throw new Error(`الباندل #${bundleId} غير مسجل كمجموعة.`);
+    }
+
+    const nextBundles: OffersConfig['bundles'] = {
+      ...config.bundles,
+      [String(bundleId)]: {
+        componentIds: existingMeta.componentIds,
+        ...(existingMeta.discountPercent !== undefined
+          ? { discountPercent: existingMeta.discountPercent }
+          : {}),
+        ...(typeof customFreeShipping === 'boolean'
+          ? { freeShipping: customFreeShipping }
+          : {}),
+      },
+    };
+
+    const nextConfig: OffersConfig = {
+      ...config,
+      bundles: nextBundles,
+    };
+
+    await saveOffersConfig(nextConfig);
+    const bundles = await fetchEnrichedBundlesForAdmin(nextConfig);
     await revalidateStore();
 
     const bundle = bundles.find((b) => b.id === bundleId);

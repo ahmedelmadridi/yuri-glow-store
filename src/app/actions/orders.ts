@@ -19,17 +19,20 @@ import {
   computeBundleEffectiveStock,
   expandOrderedBundleComponents,
   getBundleComponentIds,
+  getEffectiveBundleFreeShipping,
   isBundleProductId,
   isProductVisibleOnStorefront,
   type ExpandedOrderComponent,
   type OffersConfig,
 } from '@/lib/offersConfig';
+import { calculateCheckoutPricing } from '@/lib/checkoutPricing';
 
 export interface ProductStockSnapshot {
   id: number;
   price: number;
   stock_quantity: number | null;
   is_bundle?: boolean;
+  bundle_free_shipping?: boolean;
   is_available?: boolean;
 }
 
@@ -129,6 +132,9 @@ async function fetchStockSnapshots(
         price: p.price,
         stock_quantity: effectiveStock,
         is_bundle: isBundle,
+        ...(isBundle
+          ? { bundle_free_shipping: getEffectiveBundleFreeShipping(config, id) }
+          : {}),
         is_available: isAvailable,
       };
     });
@@ -249,23 +255,24 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       };
     }
 
-    // 3. Calculate totals using authoritative DB prices (coupons do NOT apply to bundles)
-    let bundleSubtotal = 0;
-    let nonBundleSubtotal = 0;
-    for (const item of aggregatedItems) {
+    // 3. Validate coupon eligibility (coupons apply ONLY to non-bundle products)
+    const pricingItems = aggregatedItems.map((item) => {
       const product = productMap.get(item.productId)!;
-      const lineTotal = product.price * item.quantity;
-      if (isBundleProductId(offersConfig, item.productId)) {
-        bundleSubtotal += lineTotal;
-      } else {
-        nonBundleSubtotal += lineTotal;
-      }
-    }
-    const rawSubtotal = bundleSubtotal + nonBundleSubtotal;
+      const isBundle = isBundleProductId(offersConfig, item.productId);
+      return {
+        unitPrice: product.price,
+        quantity: item.quantity,
+        isBundle,
+        bundleFreeShipping: isBundle
+          ? getEffectiveBundleFreeShipping(offersConfig, item.productId)
+          : false,
+      };
+    });
+    const hasNonBundleItems = pricingItems.some((item) => !item.isBundle && item.quantity > 0);
 
     let appliedCoupon: { code: string; discount: number } | null = null;
     if (input.couponCode && input.couponCode.trim()) {
-      if (nonBundleSubtotal <= 0) {
+      if (!hasNonBundleItems) {
         return {
           success: false,
           error:
@@ -288,11 +295,6 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       }
       appliedCoupon = { code: couponResult.code, discount: couponResult.discount };
     }
-
-    const couponDiscountAmount = appliedCoupon
-      ? Math.round(nonBundleSubtotal * (appliedCoupon.discount / 100))
-      : 0;
-    const subtotal = Math.max(0, rawSubtotal - couponDiscountAmount);
 
     // 4. Load dynamic shipping and payment settings
     const [shipRes, payRes] = await Promise.all([
@@ -335,24 +337,17 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       };
     }
 
-    const isFreeShippingQualified =
-      shippingSettings.free_shipping_enabled &&
-      rawSubtotal >= shippingSettings.free_shipping_threshold &&
-      (!appliedCoupon || shippingSettings.allow_free_shipping_with_coupon);
-
-    const actualShippingCost = isFreeShippingQualified ? 0 : matchedGov.shippingCost;
-    const finalTotal = subtotal + actualShippingCost;
-
-    let depositAmount = 0;
-    if (paymentSettings.cod_deposit_required) {
-      if (isFreeShippingQualified) {
-        depositAmount = paymentSettings.cod_deposit_free_shipping_amount;
-      } else if (paymentSettings.cod_deposit_amount_type === 'fixed') {
-        depositAmount = paymentSettings.cod_deposit_fixed_amount;
-      } else {
-        depositAmount = actualShippingCost;
-      }
-    }
+    const pricing = calculateCheckoutPricing({
+      items: pricingItems,
+      couponDiscountPercent: appliedCoupon?.discount,
+      baseShippingCost: matchedGov.shippingCost,
+      shippingSettings,
+      paymentSettings,
+    });
+    const subtotal = pricing.subtotal;
+    const actualShippingCost = pricing.actualShippingCost;
+    const finalTotal = pricing.finalTotal;
+    const depositAmount = pricing.depositAmount;
 
     if (input.paymentMethod === 'wallet') {
       if (!walletReference) {

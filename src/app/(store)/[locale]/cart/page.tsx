@@ -39,6 +39,10 @@ export default function CartPage() {
     return stock !== undefined && stock !== null && (stock <= 0 || item.quantity > stock);
   });
 
+  const hasFreeShippingBundle = cart.some(
+    (item) => item.product.is_bundle && item.product.bundle_free_shipping
+  );
+
   if (cart.length === 0) {
     return (
       <div className="container" style={{ padding: 'var(--spacing-3xl) var(--spacing-md)', textAlign: 'center', minHeight: '60vh' }}>
@@ -120,10 +124,30 @@ export default function CartPage() {
           </div>
           <div className={styles.summaryRow}>
             <span>{t('checkout.shipping')}</span>
-            <span>{locale === 'en' ? 'Calculated at checkout' : 'يتم حسابه عند الدفع'}</span>
+            <span>
+              {hasFreeShippingBundle ? (
+                <span style={{ color: '#27ae60', fontWeight: 'bold' }}>{t('common.free')}</span>
+              ) : (
+                locale === 'en' ? 'Calculated at checkout' : 'يتم حسابه عند الدفع'
+              )}
+            </span>
           </div>
+          {hasFreeShippingBundle && (
+            <div style={{ fontSize: '0.82rem', color: '#1e8449', backgroundColor: '#e8f8f5', padding: '7px 10px', borderRadius: '6px', marginTop: '6px', textAlign: 'center', fontWeight: 600 }}>
+              {locale === 'en'
+                ? '🎁 Your order qualifies for FREE shipping via bundle offer!'
+                : '🎁 طلبك مؤهل للشحن المجاني عبر عرض الباندل!'}
+            </div>
+          )}
           <div style={{ fontSize: '0.8rem', color: '#856404', backgroundColor: '#fff3cd', padding: '8px', borderRadius: '4px', marginTop: '8px', textAlign: 'center' }}>
-            <strong>{t('checkout.codNoticeLabel')}</strong> {locale === 'en' ? 'For Cash on Delivery, an advance shipping deposit is required via Instapay or e-wallets to confirm.' : 'في حال اختيار "الدفع عند الاستلام"، يتم تحويل قيمة الشحن مقدماً (عبر انستاباي أو المحافظ الإلكترونية) لتأكيد الطلب.'}
+            <strong>{t('checkout.codNoticeLabel')}</strong>{' '}
+            {hasFreeShippingBundle
+              ? locale === 'en'
+                ? 'For Cash on Delivery, a small advance confirmation deposit is required via Instapay or e-wallets.'
+                : 'في حال اختيار "الدفع عند الاستلام"، يتم تحويل عربون تأكيد عبر انستاباي أو المحافظ الإلكترونية لتأكيد الطلب.'
+              : locale === 'en'
+                ? 'For Cash on Delivery, an advance shipping deposit is required via Instapay or e-wallets to confirm.'
+                : 'في حال اختيار "الدفع عند الاستلام"، يتم تحويل قيمة الشحن مقدماً (عبر انستاباي أو المحافظ الإلكترونية) لتأكيد الطلب.'}
           </div>
           <hr className={styles.divider} />
           <div className={`${styles.summaryRow} ${styles.totalRow}`}>

@@ -7,7 +7,9 @@ import type { Product } from '@/data/products';
 import {
   evaluateBundlePriceSyncDiff,
   getEffectiveBundleDiscountPercent,
+  getEffectiveBundleFreeShipping,
   hasCustomBundleDiscount,
+  hasCustomBundleFreeShipping,
   normalizeBundleOrderIds,
   type BundlePriceSyncDiff,
   type OffersConfig,
@@ -18,7 +20,9 @@ import {
   toggleProductVisibility,
   updateBundlesOrder,
   updateGlobalBundleDiscountPercent,
+  updateGlobalBundleFreeShipping,
   updateSingleBundleDiscountPercent,
+  updateSingleBundleFreeShipping,
 } from '@/app/actions/offers';
 import { deleteProduct } from '@/app/actions/product';
 import { formatPrice } from '@/utils/format';
@@ -57,8 +61,11 @@ export default function BundlesManager({
   );
   const [applyGlobalToCustom, setApplyGlobalToCustom] = useState(false);
   const [isUpdatingGlobalDiscount, setIsUpdatingGlobalDiscount] = useState(false);
+  const [applyGlobalFreeShippingToCustom, setApplyGlobalFreeShippingToCustom] = useState(false);
+  const [isUpdatingGlobalFreeShipping, setIsUpdatingGlobalFreeShipping] = useState(false);
   const [bundleDiscountDrafts, setBundleDiscountDrafts] = useState<Record<number, string>>({});
   const [updatingDiscountBundleId, setUpdatingDiscountBundleId] = useState<number | null>(null);
+  const [updatingFreeShippingBundleId, setUpdatingFreeShippingBundleId] = useState<number | null>(null);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
@@ -78,6 +85,11 @@ export default function BundlesManager({
 
   const customDiscountCount = useMemo(
     () => bundles.filter((b) => hasCustomBundleDiscount(config, b.id)).length,
+    [bundles, config]
+  );
+
+  const customFreeShippingCount = useMemo(
+    () => bundles.filter((b) => hasCustomBundleFreeShipping(config, b.id)).length,
     [bundles, config]
   );
 
@@ -262,6 +274,59 @@ export default function BundlesManager({
       router.refresh();
     } else {
       alert(res.error || 'تعذر تحديث نسبة الخصم للمجموعة');
+    }
+  };
+
+  const handleToggleGlobalFreeShipping = async () => {
+    const nextEnabled = !config.bundles_free_shipping_enabled;
+    setIsUpdatingGlobalFreeShipping(true);
+    setStatusMessage('');
+    const res = await updateGlobalBundleFreeShipping(
+      nextEnabled,
+      applyGlobalFreeShippingToCustom
+    );
+    setIsUpdatingGlobalFreeShipping(false);
+
+    if (res.success && res.config && res.bundles) {
+      setConfig(res.config);
+      setBundles(res.bundles);
+      if (applyGlobalFreeShippingToCustom) {
+        setApplyGlobalFreeShippingToCustom(false);
+      }
+      setStatusMessage(
+        nextEnabled
+          ? '✅ تم تفعيل الشحن المجاني العام لعروض الباندلز.'
+          : '⏸️ تم إيقاف الشحن المجاني العام لعروض الباندلز (يُحسب شحن المحافظة العادي).'
+      );
+      router.refresh();
+    } else {
+      alert(res.error || 'تعذر تحديث إعداد الشحن المجاني للباندلز');
+    }
+  };
+
+  const handleUpdateSingleBundleFreeShipping = async (
+    bundleId: number,
+    customFreeShipping: boolean | null
+  ) => {
+    setUpdatingFreeShippingBundleId(bundleId);
+    setStatusMessage('');
+    const res = await updateSingleBundleFreeShipping(bundleId, customFreeShipping);
+    setUpdatingFreeShippingBundleId(null);
+
+    if (res.success && res.config && res.bundles) {
+      setConfig(res.config);
+      setBundles(res.bundles);
+      const effectiveFree = getEffectiveBundleFreeShipping(res.config, bundleId);
+      setStatusMessage(
+        customFreeShipping === null
+          ? `✅ تمت استعادة إعداد الشحن العام (${effectiveFree ? 'شحن مجاني' : 'شحن عادي'}) للمجموعة #${bundleId}.`
+          : effectiveFree
+            ? `🚚 تم تفعيل الشحن المجاني المخصص للمجموعة #${bundleId}.`
+            : `📦 تم تعيين شحن عادي مخصص للمجموعة #${bundleId}.`
+      );
+      router.refresh();
+    } else {
+      alert(res.error || 'تعذر تحديث شحن المجموعة');
     }
   };
 
@@ -511,6 +576,81 @@ export default function BundlesManager({
         </div>
       </form>
 
+      {/* Global Bundle Free Shipping Card */}
+      <div
+        style={{
+          backgroundColor: config.bundles_free_shipping_enabled ? '#e8f8f5' : '#fafafa',
+          border: `1px solid ${config.bundles_free_shipping_enabled ? '#a3e4d7' : '#e0e0e0'}`,
+          borderRadius: '12px',
+          padding: '16px 20px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '14px',
+        }}
+      >
+        <div style={{ flex: '1 1 320px' }}>
+          <div
+            style={{
+              fontWeight: 800,
+              fontSize: '1rem',
+              color: config.bundles_free_shipping_enabled ? '#1e8449' : 'var(--color-primary-dark)',
+            }}
+          >
+            🚚 الشحن المجاني لعروض الباندلز:{' '}
+            {config.bundles_free_shipping_enabled ? 'مفعّل للجميع ✅' : 'معطّل افتراضياً'}
+          </div>
+          <div style={{ fontSize: '0.85rem', color: '#555', marginTop: '4px', lineHeight: 1.5 }}>
+            عند تفعيله، يصبح الشحن مجانياً لأي طلب يحتوي على باندل (حتى مع منتجات فردية أخرى).
+            <br />
+            ملاحظة: الكوبونات وحد الشحن المجاني للطلبات الكبيرة (3,000 ج.م) يطبقان على المنتجات الفردية فقط ولا يشملان الباندلز.
+          </div>
+          {customFreeShippingCount > 0 && (
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                marginTop: '8px',
+                fontSize: '0.84rem',
+                color: '#5c4b1c',
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={applyGlobalFreeShippingToCustom}
+                onChange={(e) => setApplyGlobalFreeShippingToCustom(e.target.checked)}
+              />
+              تطبيق الإعداد العام أيضاً على المجموعات ذات التخصيص المستقل ({customFreeShippingCount})
+            </label>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleToggleGlobalFreeShipping}
+          disabled={isUpdatingGlobalFreeShipping}
+          style={{
+            backgroundColor: config.bundles_free_shipping_enabled ? '#795548' : '#1e8449',
+            color: 'white',
+            border: 'none',
+            padding: '10px 18px',
+            borderRadius: '8px',
+            fontWeight: 700,
+            cursor: isUpdatingGlobalFreeShipping ? 'wait' : 'pointer',
+          }}
+        >
+          {isUpdatingGlobalFreeShipping
+            ? 'جاري الحفظ...'
+            : config.bundles_free_shipping_enabled
+              ? 'إيقاف الشحن المجاني العام للباندلز'
+              : 'تفعيل الشحن المجاني لكل الباندلز'}
+        </button>
+      </div>
+
       {statusMessage && (
         <div style={{ backgroundColor: '#eef6ff', color: '#1b4f72', padding: '10px 14px', borderRadius: '8px', fontWeight: 600 }}>
           {statusMessage}
@@ -657,6 +797,8 @@ export default function BundlesManager({
             const priceSyncDiff = priceDiffByBundleId.get(bundle.id);
             const effectiveDiscountPct = getEffectiveBundleDiscountPercent(config, bundle.id);
             const isCustomDiscount = hasCustomBundleDiscount(config, bundle.id);
+            const effectiveFreeShipping = getEffectiveBundleFreeShipping(config, bundle.id);
+            const isCustomFreeShipping = hasCustomBundleFreeShipping(config, bundle.id);
             const discountDraftValue =
               bundleDiscountDrafts[bundle.id] ?? String(effectiveDiscountPct);
             const visiblePos = !isHidden ? visiblePositionMap.get(bundle.id) : undefined;
@@ -879,6 +1021,81 @@ export default function BundlesManager({
                     </div>
                   </div>
 
+                  {/* Per-Bundle Free Shipping Control */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '8px',
+                      backgroundColor: effectiveFreeShipping ? '#e8f8f5' : '#f8f8f8',
+                      border: `1px solid ${effectiveFreeShipping ? '#a3e4d7' : '#e4e4e4'}`,
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: effectiveFreeShipping ? '#1e8449' : '#555',
+                        }}
+                      >
+                        {effectiveFreeShipping ? '🚚 شحن مجاني' : '📦 شحن عادي'}
+                      </span>
+                      <span style={{ fontSize: '0.75rem', color: isCustomFreeShipping ? '#8a6d1a' : '#666', fontWeight: isCustomFreeShipping ? 700 : 400 }}>
+                        ({isCustomFreeShipping ? 'مخصص' : 'عام'})
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        disabled={updatingFreeShippingBundleId === bundle.id}
+                        onClick={() =>
+                          handleUpdateSingleBundleFreeShipping(bundle.id, !effectiveFreeShipping)
+                        }
+                        style={{
+                          backgroundColor: effectiveFreeShipping ? '#fff8e1' : '#1e8449',
+                          color: effectiveFreeShipping ? '#795548' : 'white',
+                          border: effectiveFreeShipping ? '1px solid #ffe082' : 'none',
+                          borderRadius: '6px',
+                          padding: '4px 10px',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          cursor: updatingFreeShippingBundleId === bundle.id ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {updatingFreeShippingBundleId === bundle.id
+                          ? '...'
+                          : effectiveFreeShipping
+                            ? 'تعيين شحن عادي'
+                            : 'تفعيل شحن مجاني'}
+                      </button>
+
+                      {isCustomFreeShipping && (
+                        <button
+                          type="button"
+                          disabled={updatingFreeShippingBundleId === bundle.id}
+                          onClick={() => handleUpdateSingleBundleFreeShipping(bundle.id, null)}
+                          style={{
+                            backgroundColor: 'white',
+                            color: '#555',
+                            border: '1px solid #d0d0d0',
+                            borderRadius: '6px',
+                            padding: '3px 8px',
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          استعادة العام ({config.bundles_free_shipping_enabled ? 'مجاني' : 'عادي'})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Homepage Display Order Bar for Visible Bundles */}
                   {!isHidden && visiblePos !== undefined && orderedVisibleIds.length > 1 && (
                     <div
@@ -1085,6 +1302,7 @@ export default function BundlesManager({
         <BundleCreatorModal
           availableProducts={availableComponentProducts}
           defaultDiscountPercent={config.default_bundle_discount_percent}
+          defaultFreeShippingEnabled={config.bundles_free_shipping_enabled}
           onClose={() => setIsCreatorOpen(false)}
           onCreated={(newBundle, nextConfig) => {
             setBundles((prev) => [...prev, newBundle]);

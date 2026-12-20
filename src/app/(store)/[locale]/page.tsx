@@ -6,7 +6,11 @@ import styles from '@/app/page.module.css';
 
 // Mock data for featured products
 import { getProducts } from '@/data/products';
-import { fetchOffersConfig, getStorefrontBundleDiscountSummary } from '@/lib/offersConfig';
+import {
+  fetchOffersConfig,
+  getStorefrontBundleDiscountSummary,
+  getStorefrontBundleFreeShippingSummary,
+} from '@/lib/offersConfig';
 import { supabase } from '@/lib/supabase';
 import ProductCard from '@/components/ProductCard';
 import SearchBar from '@/components/SearchBar';
@@ -46,9 +50,14 @@ export default async function Home({
   ]);
   const showBundlesSection =
     offersConfig.bundles_section_enabled && bundleProducts.length > 0;
+  const visibleBundleIds = bundleProducts.map((b) => b.id);
   const bundleDiscountSummary = getStorefrontBundleDiscountSummary(
     offersConfig,
-    bundleProducts.map((b) => b.id)
+    visibleBundleIds
+  );
+  const bundleFreeShippingSummary = getStorefrontBundleFreeShippingSummary(
+    offersConfig,
+    visibleBundleIds
   );
   const inStockBundles = bundleProducts.filter(
     (p) => !(p.stock_quantity !== undefined && p.stock_quantity !== null && p.stock_quantity <= 0)
@@ -163,8 +172,16 @@ export default async function Home({
                 }}
               >
                 {locale === 'en'
-                  ? `🎁 Extra ${bundleDiscountSummary.labelEn} Bundle Discount`
-                  : `🎁 خصم إضافي ${bundleDiscountSummary.labelAr} عن القطع منفردة`}
+                  ? bundleFreeShippingSummary.allFree
+                    ? `🎁 Extra ${bundleDiscountSummary.labelEn} Discount + Free Shipping 🚚`
+                    : bundleFreeShippingSummary.someFree
+                      ? `🎁 Extra ${bundleDiscountSummary.labelEn} Discount + Free Shipping on Selected Sets 🚚`
+                      : `🎁 Extra ${bundleDiscountSummary.labelEn} Bundle Discount`
+                  : bundleFreeShippingSummary.allFree
+                    ? `🎁 خصم إضافي ${bundleDiscountSummary.labelAr} + شحن مجاني 🚚`
+                    : bundleFreeShippingSummary.someFree
+                      ? `🎁 خصم إضافي ${bundleDiscountSummary.labelAr} + شحن مجاني على مجموعات مختارة 🚚`
+                      : `🎁 خصم إضافي ${bundleDiscountSummary.labelAr} عن القطع منفردة`}
               </span>
               <h2 className={styles.sectionTitle} style={{ marginBottom: '8px' }}>
                 {locale === 'en' ? 'Curated Bundles & Routines' : 'مجموعات العناية والروتين'}

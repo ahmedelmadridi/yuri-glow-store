@@ -161,6 +161,7 @@ export async function deleteProduct(productId: number) {
             nextBundles[bId] = {
               componentIds: filtered,
               ...(meta.discountPercent !== undefined ? { discountPercent: meta.discountPercent } : {}),
+              ...(typeof meta.freeShipping === 'boolean' ? { freeShipping: meta.freeShipping } : {}),
             };
           } else {
             delete nextBundles[bId];
